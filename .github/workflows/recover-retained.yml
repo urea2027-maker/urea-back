@@ -1,0 +1,140 @@
+name: Recover retained backend resources
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: Type IMPORT_RETAINED_UREABACK to recover the failed stack
+        required: true
+        type: choice
+        options:
+          - NO
+          - IMPORT_RETAINED_UREABACK
+        default: NO
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  recover:
+    if: ${{ inputs.confirm == 'IMPORT_RETAINED_UREABACK' }}
+    runs-on: ubuntu-latest
+    environment: production
+    defaults:
+      run:
+        working-directory: infra
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      FRONT_ORIGINS: ${{ vars.FRONT_ORIGINS }}
+      ALERT_EMAIL: ${{ vars.ALERT_EMAIL }}
+      MONTHLY_BUDGET_USD: ${{ vars.MONTHLY_BUDGET_USD || '5' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Test backend
+        working-directory: .
+        run: go test -count=1 ./cmd/... ./internal/...
+      - name: Build Lambda binary
+        working-directory: .
+        run: GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -tags lambda.norpc -o infra/bin/lambda/bootstrap ./cmd/lambda
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: infra/package-lock.json
+      - name: Check infrastructure
+        run: npm ci && npm run check
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Verify retained resources and build import mapping
+        id: retained
+        env:
+          EXPECTED_ACCOUNT: '836747816935'
+        run: |
+          account=$(aws sts get-caller-identity --query Account --output text)
+          test "$account" = "$EXPECTED_ACCOUNT"
+          status=$(aws cloudformation describe-stacks --stack-name UreaBack --query 'Stacks[0].StackStatus' --output text)
+          test "$status" = ROLLBACK_COMPLETE
+          aws cloudformation describe-stack-resources --stack-name UreaBack --output json > /tmp/ureaback-resources.json
+          aws cloudformation get-template --stack-name UreaBack --output json > /tmp/ureaback-template.json
+          python3 - <<'PY'
+          import json
+          import os
+
+          expected = {
+              'TableCD117FA1': ('AWS::DynamoDB::Table', 'TableName'),
+              'PhotosB9552D0D': ('AWS::S3::Bucket', 'BucketName'),
+              'Users0A0EEA89': ('AWS::Cognito::UserPool', 'UserPoolId'),
+          }
+          resources = json.load(open('/tmp/ureaback-resources.json', encoding='utf-8'))['StackResources']
+          by_id = {resource['LogicalResourceId']: resource for resource in resources}
+          template_response = json.load(open('/tmp/ureaback-template.json', encoding='utf-8'))
+          template = template_response['TemplateBody']
+          if isinstance(template, str):
+              template = json.loads(template)
+          mapping = {}
+          for logical_id, (resource_type, identifier) in expected.items():
+              resource = by_id.get(logical_id)
+              if resource is None or resource['ResourceType'] != resource_type:
+                  raise SystemExit(f'Missing expected retained resource {logical_id} ({resource_type})')
+              if resource['ResourceStatus'] != 'DELETE_SKIPPED' or not resource.get('PhysicalResourceId'):
+                  raise SystemExit(f'{logical_id} is not retained in DELETE_SKIPPED state')
+              if template['Resources'][logical_id].get('DeletionPolicy') != 'Retain':
+                  raise SystemExit(f'{logical_id} does not have a Retain deletion policy')
+              mapping[logical_id] = {identifier: resource['PhysicalResourceId']}
+
+          for logical_id, resource in by_id.items():
+              if logical_id in expected:
+                  continue
+              status = resource['ResourceStatus']
+              if status != 'DELETE_COMPLETE' and not (status == 'CREATE_FAILED' and not resource.get('PhysicalResourceId')):
+                  raise SystemExit(f'Unexpected remaining resource {logical_id} in {status}; stopping before stack deletion')
+
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+              output.write('mapping=' + json.dumps(mapping, separators=(',', ':')) + '\n')
+              output.write('table=' + mapping['TableCD117FA1']['TableName'] + '\n')
+              output.write('bucket=' + mapping['PhotosB9552D0D']['BucketName'] + '\n')
+              output.write('pool=' + mapping['Users0A0EEA89']['UserPoolId'] + '\n')
+          PY
+      - name: Confirm each retained resource still exists
+        env:
+          TABLE_NAME: ${{ steps.retained.outputs.table }}
+          BUCKET_NAME: ${{ steps.retained.outputs.bucket }}
+          USER_POOL_ID: ${{ steps.retained.outputs.pool }}
+        run: |
+          aws dynamodb describe-table --table-name "$TABLE_NAME" > /dev/null
+          aws s3api head-bucket --bucket "$BUCKET_NAME"
+          aws cognito-idp describe-user-pool --user-pool-id "$USER_POOL_ID" > /dev/null
+      - name: Delete failed CloudFormation stack record
+        run: |
+          aws cloudformation delete-stack --stack-name UreaBack
+          aws cloudformation wait stack-delete-complete --stack-name UreaBack
+      - name: Create temporary import target
+        run: npx cdk deploy --app "npx ts-node --transpile-only bin/urea-back-empty.ts" UreaBack --require-approval never --version-reporting false
+      - name: Import retained data resources
+        env:
+          RESOURCE_MAPPING: ${{ steps.retained.outputs.mapping }}
+        run: |
+          npx cdk import --app "npx ts-node --transpile-only bin/urea-back-import.ts" UreaBack \
+            --resource-mapping-inline "$RESOURCE_MAPPING" --version-reporting false --yes \
+            -c "frontOrigins=$FRONT_ORIGINS"
+      - name: Deploy complete backend
+        run: |
+          npx cdk deploy UreaBack --require-approval never \
+            -c "frontOrigins=$FRONT_ORIGINS" \
+            -c "alertEmail=$ALERT_EMAIL" \
+            -c "monthlyBudgetUsd=$MONTHLY_BUDGET_USD"
+      - name: Verify deployment
+        run: |
+          status=$(aws cloudformation describe-stacks --stack-name UreaBack --query 'Stacks[0].StackStatus' --output text)
+          test "$status" = CREATE_COMPLETE
+          aws cloudformation describe-stacks --stack-name UreaBack --query 'Stacks[0].Outputs' --output table

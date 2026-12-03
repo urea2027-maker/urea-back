@@ -14,6 +14,7 @@ import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as sns from 'aws-cdk-lib/aws-sns';
 import * as subs from 'aws-cdk-lib/aws-sns-subscriptions';
 import { Construct } from 'constructs';
+import { createUreaBackData, ORDERS_BY_DRIVER_INDEX } from './urea-back-data';
 
 export interface UreaBackStackProps extends cdk.StackProps {
   /** Exact origins that may call the API from a browser or a native shell. Never `*`. */
@@ -36,11 +37,6 @@ export interface UreaBackStackProps extends cdk.StackProps {
   loginRateLimit?: number;
   loginBurstLimit?: number;
 }
-
-// The names below are the ones of the Go code; test/drift.test.ts checks that they still match.
-const TTL_ATTRIBUTE = 'ttl';
-const ORDERS_BY_DRIVER_INDEX = 'lsi1';
-const ORDERS_BY_DRIVER_SORT_KEY = 'lsi1sk';
 
 export class UreaBackStack extends cdk.Stack {
   public readonly table: dynamodb.Table;
@@ -90,76 +86,12 @@ export class UreaBackStack extends cdk.Stack {
     }
     cdk.Tags.of(this).add('app', 'urea');
 
-    // ---- Data -------------------------------------------------------------------------------
-    this.table = new dynamodb.Table(this, 'Table', {
-      partitionKey: { name: 'pk', type: dynamodb.AttributeType.STRING },
-      sortKey: { name: 'sk', type: dynamodb.AttributeType.STRING },
-      billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
-      // A hard ceiling on what a bug or an attack can spend: beyond it, requests are throttled.
-      maxReadRequestUnits: 200,
-      maxWriteRequestUnits: 100,
-      timeToLiveAttribute: TTL_ATTRIBUTE,
-      pointInTimeRecoverySpecification: { pointInTimeRecoveryEnabled: true },
-      deletionProtection: true,
-      removalPolicy: cdk.RemovalPolicy.RETAIN,
-    });
-    this.table.addLocalSecondaryIndex({
-      indexName: ORDERS_BY_DRIVER_INDEX,
-      sortKey: { name: ORDERS_BY_DRIVER_SORT_KEY, type: dynamodb.AttributeType.STRING },
-      projectionType: dynamodb.ProjectionType.ALL,
-    });
-
-    this.photos = new s3.Bucket(this, 'Photos', {
-      blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
-      encryption: s3.BucketEncryption.S3_MANAGED,
-      enforceSSL: true,
-      objectOwnership: s3.ObjectOwnership.BUCKET_OWNER_ENFORCED,
-      removalPolicy: cdk.RemovalPolicy.RETAIN,
-      lifecycleRules: [{ abortIncompleteMultipartUploadAfter: cdk.Duration.days(1) }],
-      cors: [
-        {
-          // Browsers upload straight to S3 with the signed URL the API hands out.
-          allowedOrigins: props.frontOrigins,
-          allowedMethods: [s3.HttpMethods.PUT],
-          allowedHeaders: ['content-type', 'content-length'],
-          maxAge: 600,
-        },
-        {
-          allowedOrigins: props.frontOrigins,
-          allowedMethods: [s3.HttpMethods.GET],
-          allowedHeaders: [],
-          maxAge: 600,
-        },
-      ],
-    });
+    const data = createUreaBackData(this, { frontOrigins: props.frontOrigins });
+    this.table = data.table;
+    this.photos = data.photos;
+    this.userPool = data.userPool;
 
     // ---- Users ------------------------------------------------------------------------------
-    this.userPool = new cognito.UserPool(this, 'Users', {
-      userPoolName: 'urea-users',
-      selfSignUpEnabled: false, // only an administrator creates users
-      signInAliases: { email: true },
-      autoVerify: { email: true },
-      standardAttributes: {
-        email: { required: true, mutable: true },
-        fullname: { required: true, mutable: true },
-        profilePicture: { mutable: true },
-      },
-      customAttributes: {
-        role: new cognito.StringAttribute({ minLen: 1, maxLen: 20, mutable: true }),
-        companyId: new cognito.StringAttribute({ minLen: 1, maxLen: 40, mutable: true }),
-      },
-      passwordPolicy: {
-        minLength: 12,
-        requireLowercase: true,
-        requireUppercase: true,
-        requireDigits: true,
-        requireSymbols: true,
-        tempPasswordValidity: cdk.Duration.days(3),
-      },
-      accountRecovery: cognito.AccountRecovery.EMAIL_ONLY,
-      deletionProtection: true,
-      removalPolicy: cdk.RemovalPolicy.RETAIN,
-    });
     const client = this.userPool.addClient('Web', {
       userPoolClientName: 'urea-web',
       generateSecret: false, // a browser or phone app cannot keep a secret
