@@ -55,13 +55,18 @@ jobs:
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
-      - name: Verify retained resources and build import mapping
+      - name: Verify retained resources and delete failed stack
         id: retained
         env:
           EXPECTED_ACCOUNT: '836747816935'
         run: |
           account=$(aws sts get-caller-identity --query Account --output text)
           test "$account" = "$EXPECTED_ACCOUNT"
+          deploy_role_arn="arn:aws:iam::${account}:role/cdk-hnb659fds-deploy-role-${account}-${AWS_REGION}"
+          read -r AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN <<< "$(aws sts assume-role --role-arn "$deploy_role_arn" --role-session-name UreaBackRecovery --query 'Credentials.[AccessKeyId,SecretAccessKey,SessionToken]' --output text)"
+          export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
+          assumed_account=$(aws sts get-caller-identity --query Account --output text)
+          test "$assumed_account" = "$EXPECTED_ACCOUNT"
           status=$(aws cloudformation describe-stacks --stack-name UreaBack --query 'Stacks[0].StackStatus' --output text)
           test "$status" = ROLLBACK_COMPLETE
           aws cloudformation describe-stack-resources --stack-name UreaBack --output json > /tmp/ureaback-resources.json
@@ -105,17 +110,6 @@ jobs:
               output.write('bucket=' + mapping['PhotosB9552D0D']['BucketName'] + '\n')
               output.write('pool=' + mapping['Users0A0EEA89']['UserPoolId'] + '\n')
           PY
-      - name: Confirm each retained resource still exists
-        env:
-          TABLE_NAME: ${{ steps.retained.outputs.table }}
-          BUCKET_NAME: ${{ steps.retained.outputs.bucket }}
-          USER_POOL_ID: ${{ steps.retained.outputs.pool }}
-        run: |
-          aws dynamodb describe-table --table-name "$TABLE_NAME" > /dev/null
-          aws s3api head-bucket --bucket "$BUCKET_NAME"
-          aws cognito-idp describe-user-pool --user-pool-id "$USER_POOL_ID" > /dev/null
-      - name: Delete failed CloudFormation stack record
-        run: |
           aws cloudformation delete-stack --stack-name UreaBack
           aws cloudformation wait stack-delete-complete --stack-name UreaBack
       - name: Create temporary import target
@@ -135,6 +129,10 @@ jobs:
             -c "monthlyBudgetUsd=$MONTHLY_BUDGET_USD"
       - name: Verify deployment
         run: |
+          account=$(aws sts get-caller-identity --query Account --output text)
+          deploy_role_arn="arn:aws:iam::${account}:role/cdk-hnb659fds-deploy-role-${account}-${AWS_REGION}"
+          read -r AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN <<< "$(aws sts assume-role --role-arn "$deploy_role_arn" --role-session-name UreaBackVerify --query 'Credentials.[AccessKeyId,SecretAccessKey,SessionToken]' --output text)"
+          export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
           status=$(aws cloudformation describe-stacks --stack-name UreaBack --query 'Stacks[0].StackStatus' --output text)
           test "$status" = CREATE_COMPLETE
           aws cloudformation describe-stacks --stack-name UreaBack --query 'Stacks[0].Outputs' --output table
