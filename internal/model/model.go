@@ -1,0 +1,55 @@
+// Package model holds the stored shape of the entities whose stored form differs from the API view.
+// Everything else (orders, vehicles of a trip, violations...) is stored with its api type.
+package model
+
+import (
+	"time"
+
+	"github.com/urea2027-maker/urea-back/internal/api"
+)
+
+// Driver is the stored part of api.Driver. The position is not here: it changes every few seconds
+// and lives apart (see Position) so that GPS samples never conflict with business operations.
+type Driver struct {
+	ID                 string                   `json:"id"`
+	Name               string                   `json:"name"`
+	Phone              string                   `json:"phone"`
+	TractorPlate       string                   `json:"tractorPlate"`
+	TrailerPlate       string                   `json:"trailerPlate"`
+	Destination        *string                  `json:"destination"`
+	Preoperational     api.PreoperationalStatus `json:"preoperational"`
+	StoppedTemporarily bool                     `json:"stoppedTemporarily"`
+}
+
+// Trip is the stored part of api.DriverTrip. The service orders and the position are added when the
+// view is built, so they are never stored twice.
+type Trip struct {
+	DriverID    string             `json:"driverId"`
+	Vehicle     api.TripVehicle    `json:"vehicle"`
+	Dispatch    api.DispatchSheet  `json:"dispatch"`
+	Destination api.Destination    `json:"destination"`
+	Route       []api.GeoPoint     `json:"route"`
+	Inspection  api.TripInspection `json:"inspection"`
+	Status      api.TripStatus     `json:"status"`
+	DepartedAt  *time.Time         `json:"departedAt"`
+	Arrival     *api.Arrival       `json:"arrival"`
+	UnloadedAt  *time.Time         `json:"unloadedAt"`
+}
+
+type VehicleKind string
+
+const (
+	Tractor VehicleKind = "tractor"
+	Trailer VehicleKind = "trailer"
+)
+
+type Vehicle struct {
+	Kind  VehicleKind `json:"kind"`
+	Plate string      `json:"plate"`
+}
+
+// Position is the last known position of a driver.
+type Position struct {
+	Point api.GeoPoint `json:"point"`
+	At    time.Time    `json:"at"`
+}

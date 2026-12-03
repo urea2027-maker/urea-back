@@ -1,0 +1,71 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  GitHub Actions OIDC role for the urea-back production deployment. It can assume only the
+  standard CDK bootstrap deploy, asset-publishing and lookup roles in this account and region.
+
+Parameters:
+  GitHubOrg:
+    Type: String
+    Default: urea2027-maker
+  GitHubRepo:
+    Type: String
+    Default: urea-back
+  GitHubOrgId:
+    Type: String
+    Default: '362846330'
+  GitHubRepoId:
+    Type: String
+    Default: '1477220431'
+  GitHubEnvironment:
+    Type: String
+    Default: production
+  BootstrapQualifier:
+    Type: String
+    Default: hnb659fds
+
+Resources:
+  DeployRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: urea-back-github-deploy
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                # Accept both immutable and classic GitHub OIDC subject formats.
+                token.actions.githubusercontent.com:sub:
+                  - !Sub repo:${GitHubOrg}@${GitHubOrgId}/${GitHubRepo}@${GitHubRepoId}:environment:${GitHubEnvironment}
+                  - !Sub repo:${GitHubOrg}/${GitHubRepo}:environment:${GitHubEnvironment}
+      Policies:
+        - PolicyName: assume-cdk-bootstrap-roles
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: ReadBootstrapVersion
+                Effect: Allow
+                Action: ssm:GetParameter
+                Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/cdk-bootstrap/${BootstrapQualifier}/version
+              - Sid: AssumeCdkDeploymentRoles
+                Effect: Allow
+                Action: sts:AssumeRole
+                Resource:
+                  - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/cdk-${BootstrapQualifier}-deploy-role-${AWS::AccountId}-${AWS::Region}
+                  - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/cdk-${BootstrapQualifier}-file-publishing-role-${AWS::AccountId}-${AWS::Region}
+                  - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/cdk-${BootstrapQualifier}-lookup-role-${AWS::AccountId}-${AWS::Region}
+      Tags:
+        - Key: app
+          Value: urea
+        - Key: purpose
+          Value: github-deployment
+
+Outputs:
+  RoleArn:
+    Description: Set as AWS_ROLE_ARN in the urea-back production environment
+    Value: !GetAtt DeployRole.Arn

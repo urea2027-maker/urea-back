@@ -1,0 +1,181 @@
+// Package store defines what the service needs from a database. Today there are two adapters, an
+// in-memory one (tests and local development) and DynamoDB (production). A PostgreSQL adapter can be
+// added later without touching the service: it only has to pass the suite in storetest.
+//
+// Rules every adapter must follow:
+//   - Every method is scoped to one company. A company never sees the data of another.
+//   - Reads are strongly consistent.
+//   - Writes go through Commit: all of them or none, each checked against the version that was read
+//     (optimistic concurrency). A failed check returns ErrConflict and the caller retries.
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/urea2027-maker/urea-back/internal/api"
+	"github.com/urea2027-maker/urea-back/internal/model"
+)
+
+var (
+	// ErrNotFound: the item does not exist for this company.
+	ErrNotFound = errors.New("store: not found")
+	// ErrConflict: an item changed since it was read (or already exists, for a create). Retry.
+	ErrConflict = errors.New("store: version conflict")
+	// ErrInvalid: the request itself is wrong (bad id, duplicated item, too many items).
+	ErrInvalid = errors.New("store: invalid request")
+)
+
+// AnyVersion in Put.Version overwrites without checking (seeding and imports only).
+const AnyVersion int64 = -1
+
+// MaxWrites is the most items one Commit may carry (the DynamoDB transaction limit).
+const MaxWrites = 100
+
+// Versioned is an item with the version it had when it was read (1 for the first write).
+type Versioned[T any] struct {
+	Item    T
+	Version int64
+}
+
+// Put is one write. Version is the version that was read: 0 creates (fails if it exists), N
+// requires the stored version to be N, AnyVersion overwrites. The store bumps the version.
+type Put[T any] struct {
+	Item    T
+	Version int64
+}
+
+// Writes is what one Commit applies atomically.
+type Writes struct {
+	Vehicles []Put[model.Vehicle]
+	Drivers  []Put[model.Driver]
+	Trips    []Put[model.Trip]
+	Orders   []Put[api.ServiceOrder]
+	// OrderSeq is the last order number handed out; it moves in the same Commit as the new order.
+	OrderSeq *Put[int]
+}
+
+// Fleet is everything the fleet snapshot needs, in one consistent read.
+type Fleet struct {
+	Vehicles  []model.Vehicle
+	Drivers   []model.Driver
+	Orders    []api.ServiceOrder
+	Positions map[string]model.Position // by driver id
+}
+
+type Store interface {
+	GetFleet(ctx context.Context, companyID string) (Fleet, error)
+	GetDriver(ctx context.Context, companyID, driverID string) (Versioned[model.Driver], error)
+	GetTrip(ctx context.Context, companyID, driverID string) (Versioned[model.Trip], error)
+	GetOrder(ctx context.Context, companyID, orderID string) (Versioned[api.ServiceOrder], error)
+	// ListOrdersByDriver returns every order of the driver, oldest first.
+	ListOrdersByDriver(ctx context.Context, companyID, driverID string) ([]api.ServiceOrder, error)
+	// GetPosition returns ErrNotFound when the driver never reported a position.
+	GetPosition(ctx context.Context, companyID, driverID string) (model.Position, error)
+	// GetOrderSeq returns the last order number; version 0 and item 0 when none was issued yet.
+	GetOrderSeq(ctx context.Context, companyID string) (Versioned[int], error)
+
+	Commit(ctx context.Context, companyID string, w Writes) error
+
+	// SetPosition keeps the newest position only; an older sample is ignored without error.
+	SetPosition(ctx context.Context, companyID, driverID string, p model.Position) error
+	AppendViolation(ctx context.Context, companyID, driverID string, v api.SpeedViolation) error
+	// AppendTelemetry stores the samples; they expire on their own (see the adapter).
+	AppendTelemetry(ctx context.Context, companyID, driverID string, samples []api.TelemetrySample) error
+	// ListViolations and ListTelemetry return the newest first, at most limit items.
+	ListViolations(ctx context.Context, companyID, driverID string, limit int) ([]api.SpeedViolation, error)
+	ListTelemetry(ctx context.Context, companyID, driverID string, limit int) ([]api.TelemetrySample, error)
+}
+
+var (
+	idPattern      = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+	companyPattern = regexp.MustCompile(`^[a-z0-9-]{1,40}$`)
+	platePattern   = regexp.MustCompile(`^[A-Za-z0-9-]{1,16}$`)
+)
+
+// ValidID reports whether id is safe to use inside a key (no separators, bounded length).
+func ValidID(id string) bool { return idPattern.MatchString(id) }
+
+// ValidCompany reports whether the company slug is safe to use inside a key.
+func ValidCompany(id string) bool { return companyPattern.MatchString(id) }
+
+// OrderID formats an order number: 12 -> "OS-12".
+func OrderID(n int) string { return "OS-" + strconv.Itoa(n) }
+
+// OrderNumber parses "OS-12". It rejects anything that is not exactly that form.
+func OrderNumber(id string) (int, bool) {
+	rest, ok := strings.CutPrefix(id, "OS-")
+	if !ok || rest == "" || len(rest) > 9 {
+		return 0, false
+	}
+	n, err := strconv.Atoi(rest)
+	if err != nil || n <= 0 || strconv.Itoa(n) != rest {
+		return 0, false
+	}
+	return n, true
+}
+
+// Validate checks what every adapter must reject before touching the database: unsafe ids, the same
+// item twice, an empty or oversized batch, and an order whose id is not OS-<n>.
+func (w Writes) Validate() error {
+	seen := map[string]bool{}
+	add := func(kind, id string) error {
+		k := kind + "/" + id
+		if seen[k] {
+			return fmt.Errorf("%w: %s written twice", ErrInvalid, k)
+		}
+		seen[k] = true
+		return nil
+	}
+	count := 0
+	for _, p := range w.Vehicles {
+		if p.Item.Kind != model.Tractor && p.Item.Kind != model.Trailer || !platePattern.MatchString(p.Item.Plate) {
+			return fmt.Errorf("%w: vehicle %q/%q", ErrInvalid, p.Item.Kind, p.Item.Plate)
+		}
+		if err := add("vehicle:"+string(p.Item.Kind), p.Item.Plate); err != nil {
+			return err
+		}
+		count++
+	}
+	for _, p := range w.Drivers {
+		if !ValidID(p.Item.ID) {
+			return fmt.Errorf("%w: driver id", ErrInvalid)
+		}
+		if err := add("driver", p.Item.ID); err != nil {
+			return err
+		}
+		count++
+	}
+	for _, p := range w.Trips {
+		if !ValidID(p.Item.DriverID) {
+			return fmt.Errorf("%w: trip driver id", ErrInvalid)
+		}
+		if err := add("trip", p.Item.DriverID); err != nil {
+			return err
+		}
+		count++
+	}
+	for _, p := range w.Orders {
+		if _, ok := OrderNumber(p.Item.Id); !ok || !ValidID(p.Item.DriverId) {
+			return fmt.Errorf("%w: order %q", ErrInvalid, p.Item.Id)
+		}
+		if err := add("order", p.Item.Id); err != nil {
+			return err
+		}
+		count++
+	}
+	if w.OrderSeq != nil {
+		if w.OrderSeq.Item < 0 {
+			return fmt.Errorf("%w: order sequence", ErrInvalid)
+		}
+		count++
+	}
+	if count == 0 || count > MaxWrites {
+		return fmt.Errorf("%w: %d items in one commit", ErrInvalid, count)
+	}
+	return nil
+}

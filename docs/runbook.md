@@ -1,0 +1,110 @@
+# Runbook de urea-back
+
+Guía para desarrollar, desplegar y operar el backend. El stack **no se ha desplegado** por este
+repositorio; desplegar crea servicios AWS facturables y requiere aprobación explícita.
+
+## Desarrollo local
+
+Desde `back/`:
+
+```sh
+make run
+```
+
+Esto ejecuta la API en `http://localhost:8080` con datos en memoria y autenticación de desarrollo.
+Para probar DynamoDB, en otra terminal ejecuta:
+
+```sh
+make dynamo-local
+make run-dynamo
+```
+
+DynamoDB Local guarda los datos en memoria y los pierde al reiniciarse. El login de desarrollo y
+los usuarios/datos demo nunca deben habilitarse en producción. Las pruebas usan adaptadores en
+memoria y, si se define `DYNAMODB_ENDPOINT`, DynamoDB Local.
+
+## Preparar el despliegue
+
+### Configuración de AWS y GitHub
+
+1. Elige la cuenta y región donde residirán API, usuarios, fotos y datos. Evita usar la cuenta root.
+2. Haz bootstrap de CDK una vez por cuenta/región y revisa el `cdk diff` antes de crear recursos.
+3. En GitHub, crea el environment `production` y exige aprobación de un revisor antes del deploy.
+4. Configura OIDC con el proveedor `token.actions.githubusercontent.com` y audiencia
+   `sts.amazonaws.com`. La plantilla del front crea el proveedor y un rol limitado a desplegar al
+   bucket de la web; [`infra/github-deploy-role.yml`](../infra/github-deploy-role.yml) crea el rol
+   del backend, cuya confianza permite solo `urea2027-maker/urea-back` y el environment `production`.
+   No guardes access keys permanentes en GitHub. El rol de ejecución de CloudFormation del bootstrap
+   CDK debe usar una política revisada y limitada a los servicios de este stack; no uses
+   `AdministratorAccess` como política permanente.
+5. Añade estas **variables**, no secretos, al environment `production`:
+
+   | Variable | Valor |
+   |---|---|
+   | `AWS_ROLE_ARN` | ARN del rol OIDC de despliegue |
+   | `AWS_REGION` | Región AWS del stack |
+   | `FRONT_ORIGINS` | Orígenes exactos separados por coma; por ejemplo el host HTTPS del front y `capacitor://localhost` si se usa la app nativa |
+   | `ALERT_EMAIL` | Correo operativo que recibirá avisos |
+   | `MONTHLY_BUDGET_USD` | Opcional; presupuesto de alertas mensual, USD (por defecto `5`) |
+
+   El rol necesita permisos de despliegue de CloudFormation/CDK y `iam:PassRole` limitado a los
+   roles CDK de esta app. Usa políticas aprobadas por el equipo de AWS; no concedas `AdministratorAccess`
+   como solución permanente.
+
+6. Ejecuta manualmente **Deploy** en GitHub Actions y aprueba el environment. El workflow corre
+   pruebas, compila el binario y despliega. Revisa primero el diff de CloudFormation si la cuenta
+   requiere aprobación adicional.
+7. Confirma el correo de SNS y guarda los outputs de CloudFormation: `ApiUrl`, `UserPoolId`,
+   `UserPoolClientId`, `TableName` y `PhotosBucket`. Configura `VITE_API_URL` en el front con `ApiUrl`
+   (sin barra final) y configura su flujo de autenticación con los IDs de Cognito.
+
+Consulta [`infra/README.md`](../infra/README.md) para sintetizar y validar el stack sin desplegarlo.
+
+### Alta inicial de usuarios
+
+El auto-registro está desactivado intencionalmente. Un administrador autorizado debe crear cada
+usuario en el User Pool correcto y asignar los atributos `custom:role` (`admin`, `maintenance` o
+`driver`) y `custom:companyId` (slug de empresa). Comprueba esos atributos antes de habilitar la
+cuenta: determinan autorización y aislamiento de datos.
+
+El cliente de Cognito permite que la app cambie solo la foto de perfil, no el rol ni la empresa.
+Establece una contraseña permanente durante el alta mediante el procedimiento de administrador;
+la API actual no completa desafíos `NEW_PASSWORD_REQUIRED` ni MFA. No envíes contraseñas por correo,
+chat o tickets.
+
+## Carga inicial de flota
+
+No hay pantalla administrativa para crear conductores, vehículos y viajes. Para desarrollo local:
+
+```sh
+go run ./cmd/seed -endpoint http://localhost:8000 -table urea-local -company white-martins -demo -create-table
+```
+
+Para una flota real, prepara un archivo JSON conforme al cargador en `internal/seeddata/`, verifica
+empresa/IDs antes de cargar y usa el endpoint/tabla correctos. `cmd/seed` exige `-yes` para escribir
+en AWS real y no permite datos demo allí sin una opción explícita de riesgo. Sobrescribe elementos
+con los mismos IDs: haz una copia y revisa la carga antes de usarla en una empresa activa.
+
+## Operación y recuperación
+
+- Revisa alarmas de errores/throttling de Lambda, 5xx de API y throttling de DynamoDB. Confirma que
+  la suscripción SNS no esté pendiente.
+- Mantén `reservedConcurrency` bajo al inicio (por defecto 5); súbelo solo con métricas y presupuesto.
+  API Gateway limita el tráfico general y el endpoint de login por separado.
+- DynamoDB tiene recuperación a un punto en el tiempo. Ante corrupción, restaura a una **tabla nueva**,
+  valida los datos y cambia el stack/configuración de forma controlada. No sobrescribas la tabla
+  original antes de comprobar la restauración.
+- Tabla y bucket usan `RETAIN` y protección contra borrado. Borrar el stack no borra los datos, pero
+  mantener recursos retenidos puede seguir costando. La eliminación requiere aprobación y un plan
+  de retención/copia.
+- CloudWatch conserva logs 30 días. No compartas logs públicamente; aunque la app omite tokens y
+  cuerpos, pueden contener identificadores de solicitud/empresa/usuario y errores operativos.
+
+## Costos y límites
+
+Lambda, API HTTP y DynamoDB bajo demanda evitan servidores encendidos y capacidad provisionada. Aun
+así, ningún presupuesto de AWS es un interruptor de gasto: los avisos pueden retrasarse y S3,
+transferencia de datos, backups y solicitudes también pueden facturarse. Los topes de concurrencia y
+capacidad de DynamoDB ayudan a contener ciertos picos, pero pueden causar throttling. Configura
+alertas de facturación en AWS Billing además del budget del stack y revisa Cost Explorer durante el
+MVP. Los precios dependen de región, volumen y elegibilidad de la cuenta.

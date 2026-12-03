@@ -1,0 +1,48 @@
+name: Deploy
+
+# Manual on purpose: nothing reaches AWS without a person pressing the button, and the `production`
+# environment can require a reviewer (Settings > Environments). Authentication is OIDC: no AWS keys
+# are stored in GitHub. See docs/runbook.md for the one-time setup.
+on:
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Tests before shipping
+        run: go test -count=1 ./cmd/... ./internal/...
+      - name: Build the Lambda binary
+        run: GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -tags lambda.norpc -o bin/lambda/bootstrap ./cmd/lambda
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: infra/package-lock.json
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Deploy
+        working-directory: infra
+        env:
+          TS_NODE_TRANSPILE_ONLY: 'true'
+        run: |
+          npm ci
+          npx cdk deploy UreaBack --require-approval never \
+            -c frontOrigins='${{ vars.FRONT_ORIGINS }}' \
+            -c alertEmail='${{ vars.ALERT_EMAIL }}' \
+            -c monthlyBudgetUsd='${{ vars.MONTHLY_BUDGET_USD || 5 }}'

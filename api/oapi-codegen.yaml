@@ -1,0 +1,13 @@
+# Generates the server types, routes and strict handler interface from api/openapi.yaml.
+# Run with `make generate`; the output is committed so builds do not need the tool.
+package: api
+output: internal/api/api.gen.go
+generate:
+  models: true
+  std-http-server: true
+  strict-server: true
+  embedded-spec: true
+compatibility:
+  always-prefix-enum-values: true
+output-options:
+  skip-prune: true

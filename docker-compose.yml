@@ -1,0 +1,7 @@
+services:
+  # DynamoDB Local, for `make test-dynamo` and `make run-dynamo`. Data lives in memory.
+  dynamodb-local:
+    image: amazon/dynamodb-local:latest
+    command: -jar DynamoDBLocal.jar -inMemory -port 8000
+    ports:
+      - '127.0.0.1:8000:8000'
