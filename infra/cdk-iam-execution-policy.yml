@@ -1,0 +1,44 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: IAM permissions for the UreaBack CloudFormation execution role during CDK deployments.
+
+Parameters:
+  RoleNamePrefix:
+    Type: String
+    Default: UreaBack
+
+Resources:
+  CdkExecutionIamPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: UreaBackCdkExecutionIamPolicy
+      Description: Allows CloudFormation to manage only UreaBack Lambda execution roles.
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: ManageUreaBackRoles
+            Effect: Allow
+            Action:
+              - iam:AttachRolePolicy
+              - iam:CreateRole
+              - iam:DeleteRole
+              - iam:DeleteRolePolicy
+              - iam:DetachRolePolicy
+              - iam:GetRole
+              - iam:ListAttachedRolePolicies
+              - iam:ListRolePolicies
+              - iam:PutRolePolicy
+              - iam:TagRole
+              - iam:UntagRole
+              - iam:UpdateAssumeRolePolicy
+            Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${RoleNamePrefix}*
+          - Sid: PassOnlyLambdaRoles
+            Effect: Allow
+            Action: iam:PassRole
+            Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${RoleNamePrefix}*
+            Condition:
+              StringEquals:
+                iam:PassedToService: lambda.amazonaws.com
+
+Outputs:
+  PolicyArn:
+    Value: !Ref CdkExecutionIamPolicy

@@ -34,8 +34,12 @@ no despliegues desde CI en cada push.
 El rol OIDC del backend está definido en [`github-deploy-role.yml`](github-deploy-role.yml). Confía
 solo en `urea-back` dentro del environment `production` y puede asumir los roles CDK estándar de
 esta cuenta/región. El proveedor OIDC de GitHub se crea primero con la plantilla de despliegue del
-front. El rol de ejecución CloudFormation del bootstrap debe usar una política aprobada y limitada
-a los servicios de este stack; no aceptes `AdministratorAccess` como política permanente.
+front. Antes del bootstrap, crea `UreaBackCdkExecutionIamPolicy` con
+[`cdk-iam-execution-policy.yml`](cdk-iam-execution-policy.yml). Usa esa política junto con
+`PowerUserAccess` para la ejecución de CloudFormation: IAM queda limitado a roles `UreaBack*` y el
+paso de roles solo a Lambda, aunque `PowerUserAccess` sigue permitiendo crear otros servicios AWS.
+Mantén el workflow manual, el environment restringido a `main` y no uses `AdministratorAccess`
+como política permanente.
 
 ## Parámetros de contexto
 
