@@ -105,8 +105,8 @@ export class UreaBackStack extends cdk.Stack {
       readAttributes: new cognito.ClientAttributes()
         .withStandardAttributes({ email: true, emailVerified: true, fullname: true, profilePicture: true })
         .withCustomAttributes('role', 'companyId'),
-      // Users may change their email; profile photos, role and company are managed by an administrator.
-      writeAttributes: new cognito.ClientAttributes().withStandardAttributes({ email: true }),
+      // Users may change their display name; email, profile photo, role and company are read-only.
+      writeAttributes: new cognito.ClientAttributes().withStandardAttributes({ fullname: true }),
     });
 
     // ---- API --------------------------------------------------------------------------------

@@ -70,8 +70,8 @@ se alcanza la capacidad.
 - DynamoDB está en modo bajo demanda, con topes de lectura/escritura, TTL de telemetría, point-in-
   time recovery y protección contra borrado. La tabla usa `RETAIN`.
 - S3 bloquea acceso público, exige TLS, cifra con claves administradas por S3 y retiene el bucket.
-- Cognito bloquea el auto-registro; solo un administrador aprovisiona usuarios. El cliente no puede
-  editar `role` ni `companyId`.
+- Cognito bloquea el auto-registro; solo un administrador aprovisiona usuarios. El cliente solo
+  puede editar el nombre visible; correo, foto, `role` y `companyId` siguen siendo de solo lectura.
 - El rol Lambda limita acciones y recursos a la tabla, su índice y el bucket del stack.
 - Los logs de API expiran tras 30 días. No se registran contraseñas, tokens ni cuerpos HTTP.
 
