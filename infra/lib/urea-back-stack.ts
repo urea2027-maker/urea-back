@@ -142,6 +142,7 @@ export class UreaBackStack extends cdk.Stack {
       standardAttributes: {
         email: { required: true, mutable: true },
         fullname: { required: true, mutable: true },
+        profilePicture: { mutable: true },
       },
       customAttributes: {
         role: new cognito.StringAttribute({ minLen: 1, maxLen: 20, mutable: true }),
@@ -227,6 +228,11 @@ export class UreaBackStack extends cdk.Stack {
         allowHeaders: ['Authorization', 'Content-Type'],
         maxAge: cdk.Duration.minutes(10),
       },
+    });
+    this.api.addRoutes({
+      path: '/auth/login',
+      methods: [apigwv2.HttpMethod.POST],
+      integration: new HttpLambdaIntegration('LoginIntegration', this.fn),
     });
     const stage = this.api.defaultStage?.node.defaultChild as apigwv2.CfnStage;
     stage.defaultRouteSettings = {

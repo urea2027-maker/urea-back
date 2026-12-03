@@ -106,7 +106,14 @@ describe('users', () => {
     for (const attr of p.WriteAttributes) {
       expect(attr).not.toMatch(/role|companyId/);
     }
+    expect(p.WriteAttributes).toContain('picture');
     expect(p.ReadAttributes).toEqual(expect.arrayContaining(['custom:role', 'custom:companyId']));
+  });
+
+  test('the pool declares the profile picture attribute used by the app client', () => {
+    t.hasResourceProperties('AWS::Cognito::UserPool', {
+      Schema: Match.arrayWith([Match.objectLike({ Name: 'picture', Mutable: true })]),
+    });
   });
 });
 
@@ -167,6 +174,7 @@ describe('api', () => {
       DefaultRouteSettings: { ThrottlingRateLimit: 20, ThrottlingBurstLimit: 40 },
       RouteSettings: { 'POST /auth/login': { ThrottlingRateLimit: 2, ThrottlingBurstLimit: 5 } },
     });
+    t.hasResourceProperties('AWS::ApiGatewayV2::Route', { RouteKey: 'POST /auth/login' });
   });
 
   test('logs are kept for a month, not forever', () => {
