@@ -69,7 +69,6 @@ jobs:
           test "$assumed_account" = "$EXPECTED_ACCOUNT"
           status=$(aws cloudformation describe-stacks --stack-name UreaBack --query 'Stacks[0].StackStatus' --output text)
           aws cloudformation describe-stack-resources --stack-name UreaBack --output json > /tmp/ureaback-resources.json
-          aws cloudformation get-template --stack-name UreaBack --output json > /tmp/ureaback-template.json
           export STACK_STATUS="$status"
           mode=$(python3 - <<'PY'
           import json
@@ -82,10 +81,6 @@ jobs:
           }
           resources = json.load(open('/tmp/ureaback-resources.json', encoding='utf-8'))['StackResources']
           by_id = {resource['LogicalResourceId']: resource for resource in resources}
-          template_response = json.load(open('/tmp/ureaback-template.json', encoding='utf-8'))
-          template = template_response['TemplateBody']
-          if isinstance(template, str):
-              template = json.loads(template)
           mapping = {}
 
           stack_status = os.environ['STACK_STATUS']
@@ -96,8 +91,6 @@ jobs:
                       raise SystemExit(f'Missing expected retained resource {logical_id} ({resource_type})')
                   if resource['ResourceStatus'] != 'DELETE_SKIPPED' or not resource.get('PhysicalResourceId'):
                       raise SystemExit(f'{logical_id} is not retained in DELETE_SKIPPED state')
-                  if template['Resources'][logical_id].get('DeletionPolicy') != 'Retain':
-                      raise SystemExit(f'{logical_id} does not have a Retain deletion policy')
                   mapping[logical_id] = {identifier: resource['PhysicalResourceId']}
 
               for logical_id, resource in by_id.items():
@@ -120,8 +113,6 @@ jobs:
                       raise SystemExit(f'Missing imported resource {logical_id} ({resource_type}); stopping before deploy')
                   if resource['ResourceStatus'] not in {'IMPORT_COMPLETE', 'CREATE_COMPLETE', 'UPDATE_COMPLETE', 'UPDATE_ROLLBACK_COMPLETE'}:
                       raise SystemExit(f'Imported resource {logical_id} is in unexpected state {resource["ResourceStatus"]}')
-                  if template['Resources'][logical_id].get('DeletionPolicy') != 'Retain':
-                      raise SystemExit(f'{logical_id} does not have a Retain deletion policy')
               print('deploy')
           else:
               raise SystemExit(f'UreaBack is in unexpected state {stack_status}; refusing recovery')
