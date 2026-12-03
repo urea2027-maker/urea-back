@@ -106,7 +106,8 @@ describe('users', () => {
     for (const attr of p.WriteAttributes) {
       expect(attr).not.toMatch(/role|companyId/);
     }
-    expect(p.WriteAttributes).toContain('picture');
+    expect(p.WriteAttributes).toEqual(['email']);
+    expect(p.ReadAttributes).toContain('picture');
     expect(p.ReadAttributes).toEqual(expect.arrayContaining(['custom:role', 'custom:companyId']));
   });
 
