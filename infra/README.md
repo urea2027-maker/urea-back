@@ -36,9 +36,10 @@ no despliegues desde CI en cada push.
 Si `UreaBack` termina en `ROLLBACK_COMPLETE`, no vuelvas a ejecutar `Deploy` directamente. El
 workflow manual `Recover retained backend resources` comprueba cuenta, estado e IDs de DynamoDB,
 S3 y Cognito, elimina solo el registro fallido de CloudFormation, crea un destino temporal e importa
-esos tres recursos antes de desplegar el stack completo. Los recursos importados y sus datos se
-conservan; no borres manualmente la tabla, el bucket ni el User Pool. Ejecuta la recuperación solo
-cuando los tres recursos estén en `DELETE_SKIPPED` y el mapping haya sido verificado.
+esos tres recursos. Luego reconcilia primero los recursos de datos, espera la propagación de cambios
+de Cognito y despliega la API. Los recursos importados y sus datos se conservan; no borres
+manualmente la tabla, el bucket ni el User Pool. Ejecuta la recuperación solo cuando los tres
+recursos estén en `DELETE_SKIPPED` y el mapping haya sido verificado.
 
 El rol OIDC del backend está definido en [`github-deploy-role.yml`](github-deploy-role.yml). Confía
 solo en `urea-back` dentro del environment `production` y puede asumir los roles CDK estándar de

@@ -177,6 +177,16 @@ describe('api', () => {
     t.hasResourceProperties('AWS::ApiGatewayV2::Route', { RouteKey: 'POST /auth/login' });
   });
 
+  test('the default stage waits for the login route before applying route settings', () => {
+    const resources = t.toJSON().Resources;
+    const loginRoute = Object.entries(resources).find(
+      ([, resource]: [string, any]) => resource.Type === 'AWS::ApiGatewayV2::Route' && resource.Properties.RouteKey === 'POST /auth/login',
+    );
+    const stage = Object.values(resources).find((resource: any) => resource.Type === 'AWS::ApiGatewayV2::Stage') as any;
+    if (!loginRoute || !stage) throw new Error('Expected the API login route and default stage');
+    expect(stage.DependsOn).toContain(loginRoute[0]);
+  });
+
   test('logs are kept for a month, not forever', () => {
     t.hasResourceProperties('AWS::Logs::LogGroup', { RetentionInDays: 30 });
   });

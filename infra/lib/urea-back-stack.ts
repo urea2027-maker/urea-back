@@ -161,12 +161,17 @@ export class UreaBackStack extends cdk.Stack {
         maxAge: cdk.Duration.minutes(10),
       },
     });
-    this.api.addRoutes({
+    const loginRoutes = this.api.addRoutes({
       path: '/auth/login',
       methods: [apigwv2.HttpMethod.POST],
       integration: new HttpLambdaIntegration('LoginIntegration', this.fn),
     });
+    const loginRoute = loginRoutes[0];
+    if (!loginRoute) {
+      throw new Error('The explicit POST /auth/login route was not created');
+    }
     const stage = this.api.defaultStage?.node.defaultChild as apigwv2.CfnStage;
+    stage.node.addDependency(loginRoute);
     stage.defaultRouteSettings = {
       throttlingRateLimit: props.apiRateLimit ?? 20,
       throttlingBurstLimit: props.apiBurstLimit ?? 40,

@@ -106,14 +106,40 @@ jobs:
                   output.write('bucket=' + mapping['PhotosB9552D0D']['BucketName'] + '\n')
                   output.write('pool=' + mapping['Users0A0EEA89']['UserPoolId'] + '\n')
               print('import')
-          elif stack_status in {'IMPORT_COMPLETE', 'CREATE_COMPLETE', 'UPDATE_ROLLBACK_COMPLETE'}:
+          elif stack_status in {'IMPORT_COMPLETE', 'UPDATE_ROLLBACK_COMPLETE'}:
               for logical_id, (resource_type, _) in expected.items():
                   resource = by_id.get(logical_id)
                   if resource is None or resource['ResourceType'] != resource_type or not resource.get('PhysicalResourceId'):
                       raise SystemExit(f'Missing imported resource {logical_id} ({resource_type}); stopping before deploy')
                   if resource['ResourceStatus'] not in {'IMPORT_COMPLETE', 'CREATE_COMPLETE', 'UPDATE_COMPLETE', 'UPDATE_ROLLBACK_COMPLETE'}:
                       raise SystemExit(f'Imported resource {logical_id} is in unexpected state {resource["ResourceStatus"]}')
-              print('deploy')
+              for logical_id, resource in by_id.items():
+                  if logical_id in expected:
+                      continue
+                  status = resource['ResourceStatus']
+                  if logical_id in {'RecoveryMarker', 'PhotosPolicyD6A72A52', 'CDKMetadata'} and status in {'CREATE_COMPLETE', 'UPDATE_COMPLETE', 'DELETE_COMPLETE'}:
+                      continue
+                  if status != 'DELETE_COMPLETE' and not (status == 'CREATE_FAILED' and not resource.get('PhysicalResourceId')):
+                      raise SystemExit(f'Unexpected active resource {logical_id} in {status}; stopping before predeploy')
+              print('predeploy')
+          elif stack_status in {'CREATE_COMPLETE', 'UPDATE_COMPLETE'}:
+              for logical_id, (resource_type, _) in expected.items():
+                  resource = by_id.get(logical_id)
+                  if resource is None or resource['ResourceType'] != resource_type or not resource.get('PhysicalResourceId'):
+                      raise SystemExit(f'Missing retained resource {logical_id} ({resource_type}); stopping before deploy')
+              full_resources = {'UsersWebA39D1A70', 'HttpDefaultStageE6653C08'}
+              if full_resources.issubset(by_id) and all(by_id[logical_id]['ResourceStatus'] in {'CREATE_COMPLETE', 'UPDATE_COMPLETE'} for logical_id in full_resources):
+                  print('full')
+              else:
+                  for logical_id, resource in by_id.items():
+                      if logical_id in expected:
+                          continue
+                      status = resource['ResourceStatus']
+                      if logical_id in {'RecoveryMarker', 'PhotosPolicyD6A72A52', 'CDKMetadata'} and status in {'CREATE_COMPLETE', 'UPDATE_COMPLETE', 'DELETE_COMPLETE'}:
+                          continue
+                      if status != 'DELETE_COMPLETE' and not (status == 'CREATE_FAILED' and not resource.get('PhysicalResourceId')):
+                          raise SystemExit(f'Unexpected active resource {logical_id} in {status}; stopping before predeploy')
+                  print('predeploy')
           else:
               raise SystemExit(f'UreaBack is in unexpected state {stack_status}; refusing recovery')
           PY
@@ -135,6 +161,15 @@ jobs:
           npx cdk import --app "npx ts-node --transpile-only bin/urea-back-import.ts" UreaBack \
             --resource-mapping-inline "$RESOURCE_MAPPING" --version-reporting false --yes \
             -c "frontOrigins=$FRONT_ORIGINS"
+      - name: Prepare retained data resource settings
+        if: ${{ steps.retained.outputs.mode == 'import' || steps.retained.outputs.mode == 'predeploy' }}
+        run: |
+          npx cdk deploy --app "npx ts-node --transpile-only bin/urea-back-predeploy.ts" UreaBack \
+            --require-approval never --version-reporting false \
+            -c "frontOrigins=$FRONT_ORIGINS"
+      - name: Allow Cognito schema changes to propagate
+        if: ${{ steps.retained.outputs.mode == 'import' || steps.retained.outputs.mode == 'predeploy' }}
+        run: sleep 60
       - name: Deploy complete backend
         run: |
           npx cdk deploy UreaBack --require-approval never \
@@ -148,5 +183,5 @@ jobs:
           read -r AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN <<< "$(aws sts assume-role --role-arn "$deploy_role_arn" --role-session-name UreaBackVerify --query 'Credentials.[AccessKeyId,SecretAccessKey,SessionToken]' --output text)"
           export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
           status=$(aws cloudformation describe-stacks --stack-name UreaBack --query 'Stacks[0].StackStatus' --output text)
-          test "$status" = CREATE_COMPLETE
+          test "$status" = CREATE_COMPLETE -o "$status" = UPDATE_COMPLETE
           aws cloudformation describe-stacks --stack-name UreaBack --query 'Stacks[0].Outputs' --output table
