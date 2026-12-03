@@ -43,7 +43,7 @@ jobs:
         run: go test -count=1 ./cmd/... ./internal/...
       - name: Build Lambda binary
         working-directory: .
-        run: GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -tags lambda.norpc -o infra/bin/lambda/bootstrap ./cmd/lambda
+        run: GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -tags lambda.norpc -o bin/lambda/bootstrap ./cmd/lambda
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -68,10 +68,10 @@ jobs:
           assumed_account=$(aws sts get-caller-identity --query Account --output text)
           test "$assumed_account" = "$EXPECTED_ACCOUNT"
           status=$(aws cloudformation describe-stacks --stack-name UreaBack --query 'Stacks[0].StackStatus' --output text)
-          test "$status" = ROLLBACK_COMPLETE
           aws cloudformation describe-stack-resources --stack-name UreaBack --output json > /tmp/ureaback-resources.json
           aws cloudformation get-template --stack-name UreaBack --output json > /tmp/ureaback-template.json
-          python3 - <<'PY'
+          export STACK_STATUS="$status"
+          mode=$(python3 - <<'PY'
           import json
           import os
 
@@ -87,34 +87,57 @@ jobs:
           if isinstance(template, str):
               template = json.loads(template)
           mapping = {}
-          for logical_id, (resource_type, identifier) in expected.items():
-              resource = by_id.get(logical_id)
-              if resource is None or resource['ResourceType'] != resource_type:
-                  raise SystemExit(f'Missing expected retained resource {logical_id} ({resource_type})')
-              if resource['ResourceStatus'] != 'DELETE_SKIPPED' or not resource.get('PhysicalResourceId'):
-                  raise SystemExit(f'{logical_id} is not retained in DELETE_SKIPPED state')
-              if template['Resources'][logical_id].get('DeletionPolicy') != 'Retain':
-                  raise SystemExit(f'{logical_id} does not have a Retain deletion policy')
-              mapping[logical_id] = {identifier: resource['PhysicalResourceId']}
 
-          for logical_id, resource in by_id.items():
-              if logical_id in expected:
-                  continue
-              status = resource['ResourceStatus']
-              if status != 'DELETE_COMPLETE' and not (status == 'CREATE_FAILED' and not resource.get('PhysicalResourceId')):
-                  raise SystemExit(f'Unexpected remaining resource {logical_id} in {status}; stopping before stack deletion')
+          stack_status = os.environ['STACK_STATUS']
+          if stack_status == 'ROLLBACK_COMPLETE':
+              for logical_id, (resource_type, identifier) in expected.items():
+                  resource = by_id.get(logical_id)
+                  if resource is None or resource['ResourceType'] != resource_type:
+                      raise SystemExit(f'Missing expected retained resource {logical_id} ({resource_type})')
+                  if resource['ResourceStatus'] != 'DELETE_SKIPPED' or not resource.get('PhysicalResourceId'):
+                      raise SystemExit(f'{logical_id} is not retained in DELETE_SKIPPED state')
+                  if template['Resources'][logical_id].get('DeletionPolicy') != 'Retain':
+                      raise SystemExit(f'{logical_id} does not have a Retain deletion policy')
+                  mapping[logical_id] = {identifier: resource['PhysicalResourceId']}
 
-          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
-              output.write('mapping=' + json.dumps(mapping, separators=(',', ':')) + '\n')
-              output.write('table=' + mapping['TableCD117FA1']['TableName'] + '\n')
-              output.write('bucket=' + mapping['PhotosB9552D0D']['BucketName'] + '\n')
-              output.write('pool=' + mapping['Users0A0EEA89']['UserPoolId'] + '\n')
+              for logical_id, resource in by_id.items():
+                  if logical_id in expected:
+                      continue
+                  status = resource['ResourceStatus']
+                  if status != 'DELETE_COMPLETE' and not (status == 'CREATE_FAILED' and not resource.get('PhysicalResourceId')):
+                      raise SystemExit(f'Unexpected remaining resource {logical_id} in {status}; stopping before stack deletion')
+
+              with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+                  output.write('mapping=' + json.dumps(mapping, separators=(',', ':')) + '\n')
+                  output.write('table=' + mapping['TableCD117FA1']['TableName'] + '\n')
+                  output.write('bucket=' + mapping['PhotosB9552D0D']['BucketName'] + '\n')
+                  output.write('pool=' + mapping['Users0A0EEA89']['UserPoolId'] + '\n')
+              print('import')
+          elif stack_status in {'IMPORT_COMPLETE', 'CREATE_COMPLETE', 'UPDATE_ROLLBACK_COMPLETE'}:
+              for logical_id, (resource_type, _) in expected.items():
+                  resource = by_id.get(logical_id)
+                  if resource is None or resource['ResourceType'] != resource_type or not resource.get('PhysicalResourceId'):
+                      raise SystemExit(f'Missing imported resource {logical_id} ({resource_type}); stopping before deploy')
+                  if resource['ResourceStatus'] not in {'IMPORT_COMPLETE', 'CREATE_COMPLETE', 'UPDATE_COMPLETE', 'UPDATE_ROLLBACK_COMPLETE'}:
+                      raise SystemExit(f'Imported resource {logical_id} is in unexpected state {resource["ResourceStatus"]}')
+                  if template['Resources'][logical_id].get('DeletionPolicy') != 'Retain':
+                      raise SystemExit(f'{logical_id} does not have a Retain deletion policy')
+              print('deploy')
+          else:
+              raise SystemExit(f'UreaBack is in unexpected state {stack_status}; refusing recovery')
           PY
-          aws cloudformation delete-stack --stack-name UreaBack
-          aws cloudformation wait stack-delete-complete --stack-name UreaBack
+          )
+
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          if [ "$mode" = "import" ]; then
+            aws cloudformation delete-stack --stack-name UreaBack
+            aws cloudformation wait stack-delete-complete --stack-name UreaBack
+          fi
       - name: Create temporary import target
+        if: ${{ steps.retained.outputs.mode == 'import' }}
         run: npx cdk deploy --app "npx ts-node --transpile-only bin/urea-back-empty.ts" UreaBack --require-approval never --version-reporting false
       - name: Import retained data resources
+        if: ${{ steps.retained.outputs.mode == 'import' }}
         env:
           RESOURCE_MAPPING: ${{ steps.retained.outputs.mapping }}
         run: |
