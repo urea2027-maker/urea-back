@@ -8,9 +8,9 @@ on:
         required: true
         type: choice
         options:
-          - NO
+          - CANCEL
           - IMPORT_RETAINED_UREABACK
-        default: NO
+        default: CANCEL
 
 permissions:
   id-token: write
