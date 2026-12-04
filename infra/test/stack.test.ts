@@ -93,7 +93,7 @@ describe('users', () => {
     });
   });
 
-  test('the app client can update only the display name', () => {
+  test('the app client can update only email and display name', () => {
     const clients = Object.values(t.findResources('AWS::Cognito::UserPoolClient')) as any[];
     expect(clients).toHaveLength(1);
     const p = clients[0].Properties;
@@ -103,9 +103,9 @@ describe('users', () => {
     expect(p.EnableTokenRevocation).toBe(true);
     expect(p.WriteAttributes).toBeDefined();
     for (const attr of p.WriteAttributes) {
-      expect(attr).not.toMatch(/email|picture|role|companyId/);
+      expect(attr).not.toMatch(/picture|role|companyId/);
     }
-    expect(p.WriteAttributes).toEqual(['name']);
+    expect([...p.WriteAttributes].sort()).toEqual(['email', 'name']);
     expect(p.ReadAttributes).toContain('picture');
     expect(p.ReadAttributes).toEqual(expect.arrayContaining(['custom:role', 'custom:companyId']));
   });
