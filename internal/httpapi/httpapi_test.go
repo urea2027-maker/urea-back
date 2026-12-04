@@ -585,8 +585,8 @@ func TestCORS(t *testing.T) {
 	req.Header.Set("Origin", "http://localhost:5173")
 	rec := httptest.NewRecorder()
 	plain.h.ServeHTTP(rec, req)
-	if rec.Header().Get("Access-Control-Allow-Origin") != "" {
-		t.Fatal("CORS must be off unless origins are configured")
+	if rec.Code != http.StatusNoContent || rec.Header().Get("Access-Control-Allow-Origin") != "" {
+		t.Fatalf("AWS preflight fallback must return 204 without local CORS headers: %d %v", rec.Code, rec.Header())
 	}
 }
 

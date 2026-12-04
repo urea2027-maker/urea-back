@@ -109,6 +109,10 @@ func New(d Deps) (http.Handler, error) {
 	top.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
+	// API Gateway's $default route forwards preflights to Lambda instead of answering them itself.
+	top.HandleFunc("OPTIONS /", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
 	for pattern, h := range d.Extra {
 		top.Handle(pattern, h)
 	}
