@@ -58,12 +58,13 @@ como política permanente.
 | `frontOrigins` | Sí | — | Lista separada por comas de orígenes exactos del front, incluidos los shells móviles usados |
 | `alertEmail` | Sí | — | Correo de alarmas y presupuesto; confirma la suscripción SNS tras desplegar |
 | `monthlyBudgetUsd` | No | `5` | Umbral de alertas del presupuesto mensual (USD) |
-| `reservedConcurrency` | No | `5` | Límite de ejecuciones Lambda; ajústalo gradualmente al crecer el tráfico |
+| `reservedConcurrency` | No | sin reserva | Reserva opcional por función; configúrala solo si la cuota deja al menos 10 ejecuciones sin reservar |
 
-Los topes de API Gateway y DynamoDB están definidos en `lib/urea-back-stack.ts`. El presupuesto
-manda avisos, no detiene servicios ni garantiza un tope de facturación. La concurrencia Lambda y
-los límites de DynamoDB sí limitan parte del consumo, a costa de respuestas `429`/throttling si
-se alcanza la capacidad.
+Los topes de API Gateway y DynamoDB están definidos en `lib/urea-back-stack.ts`; la cuota de
+concurrencia de la cuenta sigue aplicando cuando no se reserva concurrencia para la función. AWS
+exige mantener al menos 10 ejecuciones sin reservar, así que una reserva requiere cuota de cuenta
+suficiente. El presupuesto manda avisos, no detiene servicios ni garantiza un tope de facturación.
+Los límites de tráfico y capacidad pueden causar respuestas `429`/throttling al alcanzarse.
 
 ## Protección de datos y cambios
 

@@ -40,8 +40,9 @@ de demo en una cuenta AWS real.
 La tabla usa `PAY_PER_REQUEST`, límites de capacidad, TTL de 7 días para telemetría, recuperación
 a un punto en el tiempo y protección contra borrado. La flota se particiona por empresa; la
 telemetría se mantiene en particiones separadas para que no consuma el límite de 10 GB de una
-partición con índice local. La API Lambda tiene concurrencia reservada por defecto de 5 y API
-Gateway aplica límites generales y más estrictos al login.
+partición con índice local. Lambda usa por defecto la concurrencia disponible de la cuenta; una
+reserva por función es opcional y requiere cuota suficiente. API Gateway aplica límites generales
+y más estrictos al login.
 
 Los límites reducen el riesgo de gasto, pero no fijan un máximo absoluto: presupuestos de AWS son
 alertas y pueden retrasarse; almacenamiento/transferencia de S3 y otros servicios también pueden

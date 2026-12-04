@@ -70,8 +70,8 @@ export class UreaBackStack extends cdk.Stack {
     if (!Number.isFinite(props.monthlyBudgetUsd) || props.monthlyBudgetUsd <= 0) {
       throw new Error('monthlyBudgetUsd must be a positive number');
     }
-    const concurrency = props.reservedConcurrency ?? 5;
-    if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 1000) {
+    const concurrency = props.reservedConcurrency;
+    if (concurrency !== undefined && (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 1000)) {
       throw new Error('reservedConcurrency must be an integer between 1 and 1000');
     }
     for (const [name, value] of Object.entries({

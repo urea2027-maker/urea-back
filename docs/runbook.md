@@ -89,8 +89,9 @@ con los mismos IDs: haz una copia y revisa la carga antes de usarla en una empre
 
 - Revisa alarmas de errores/throttling de Lambda, 5xx de API y throttling de DynamoDB. Confirma que
   la suscripción SNS no esté pendiente.
-- Mantén `reservedConcurrency` bajo al inicio (por defecto 5); súbelo solo con métricas y presupuesto.
-  API Gateway limita el tráfico general y el endpoint de login por separado.
+- No configures `reservedConcurrency` hasta comprobar la cuota Lambda de la cuenta: AWS exige dejar
+  al menos 10 ejecuciones sin reservar. Si la cuota lo permite, usa una reserva por función solo
+  después de revisar métricas y presupuesto. API Gateway limita el tráfico general y el login por separado.
 - DynamoDB tiene recuperación a un punto en el tiempo. Ante corrupción, restaura a una **tabla nueva**,
   valida los datos y cambia el stack/configuración de forma controlada. No sobrescribas la tabla
   original antes de comprobar la restauración.

@@ -213,9 +213,9 @@ describe('alerts and cost', () => {
     });
   });
 
-  test('concurrency is capped by default and can be raised explicitly', () => {
+  test('uses account concurrency by default and supports an explicit function reservation', () => {
     const lambdas = (tt: Template) => Object.values(tt.findResources('AWS::Lambda::Function')) as any[];
-    expect(lambdas(t)[0].Properties.ReservedConcurrentExecutions).toBe(5);
+    expect(lambdas(t)[0].Properties.ReservedConcurrentExecutions).toBeUndefined();
     const reserved = build({ reservedConcurrency: 8 });
     reserved.hasResourceProperties('AWS::Lambda::Function', { ReservedConcurrentExecutions: 8 });
   });
