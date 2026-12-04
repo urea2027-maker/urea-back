@@ -28,15 +28,24 @@ const (
 )
 
 type fakeIDP struct {
-	out *cognitoidentityprovider.InitiateAuthOutput
-	err error
-	in  *cognitoidentityprovider.InitiateAuthInput
+	out        *cognitoidentityprovider.InitiateAuthOutput
+	err        error
+	in         *cognitoidentityprovider.InitiateAuthInput
+	respondOut *cognitoidentityprovider.RespondToAuthChallengeOutput
+	respondErr error
+	respondIn  *cognitoidentityprovider.RespondToAuthChallengeInput
 }
 
 func (f *fakeIDP) InitiateAuth(_ context.Context, in *cognitoidentityprovider.InitiateAuthInput,
 	_ ...func(*cognitoidentityprovider.Options)) (*cognitoidentityprovider.InitiateAuthOutput, error) {
 	f.in = in
 	return f.out, f.err
+}
+
+func (f *fakeIDP) RespondToAuthChallenge(_ context.Context, in *cognitoidentityprovider.RespondToAuthChallengeInput,
+	_ ...func(*cognitoidentityprovider.Options)) (*cognitoidentityprovider.RespondToAuthChallengeOutput, error) {
+	f.respondIn = in
+	return f.respondOut, f.respondErr
 }
 
 type fixture struct {
@@ -148,10 +157,14 @@ func TestLogin(t *testing.T) {
 
 	id := f.token(nil)
 	f.idp.out = &cognitoidentityprovider.InitiateAuthOutput{AuthenticationResult: &types.AuthenticationResultType{IdToken: &id}}
-	s, err := f.auth.Login(ctx, " ana@x.com ", "pw")
+	result, err := f.auth.Login(ctx, " ana@x.com ", "pw")
 	if err != nil {
 		t.Fatal(err)
 	}
+	if result.Session == nil {
+		t.Fatalf("expected an authenticated session, got %+v", result)
+	}
+	s := *result.Session
 	if s.Token != id || s.User.Id != "u-1" || s.User.Role != api.RoleMaintenance || s.User.CompanyId != "white-martins" {
 		t.Fatalf("%+v", s)
 	}
@@ -184,9 +197,17 @@ func TestLogin(t *testing.T) {
 	}
 
 	f.idp.err = nil
-	f.idp.out = &cognitoidentityprovider.InitiateAuthOutput{ChallengeName: types.ChallengeNameTypeNewPasswordRequired}
-	if _, err := f.auth.Login(ctx, "a@x.com", "pw"); !errors.Is(err, auth.ErrInvalidCredentials) {
-		t.Errorf("challenge: %v", err)
+	f.idp.out = &cognitoidentityprovider.InitiateAuthOutput{
+		ChallengeName:       types.ChallengeNameTypeNewPasswordRequired,
+		ChallengeParameters: map[string]string{"USER_ID_FOR_SRP": "canonical-user"},
+		Session:             ptr("challenge-session"),
+	}
+	result, err = f.auth.Login(ctx, "a@x.com", "pw")
+	if err != nil {
+		t.Fatalf("challenge: %v", err)
+	}
+	if result.Session != nil || result.Challenge == nil || result.Challenge.Username != "canonical-user" || result.Challenge.Session != "challenge-session" {
+		t.Fatalf("unexpected challenge result: %+v", result)
 	}
 
 	// Cognito issued a token the API itself cannot accept (no role): do not hand it to the client.
@@ -196,6 +217,69 @@ func TestLogin(t *testing.T) {
 		t.Error("a token without role was returned")
 	}
 }
+
+func TestCompleteNewPassword(t *testing.T) {
+	f := newFixture(t)
+	id := f.token(nil)
+	f.idp.respondOut = &cognitoidentityprovider.RespondToAuthChallengeOutput{
+		AuthenticationResult: &types.AuthenticationResultType{IdToken: &id},
+	}
+
+	session, err := f.auth.CompleteNewPassword(context.Background(), auth.PasswordChallenge{
+		Username: "canonical-user",
+		Session:  "challenge-session",
+	}, "Str0ngNewPassw0rd!")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if session.Token != id || session.User.Id != "u-1" {
+		t.Fatalf("unexpected session: %+v", session)
+	}
+	if f.idp.respondIn.ChallengeName != types.ChallengeNameTypeNewPasswordRequired || *f.idp.respondIn.ClientId != client || *f.idp.respondIn.Session != "challenge-session" {
+		t.Fatalf("unexpected challenge request: %+v", f.idp.respondIn)
+	}
+	if f.idp.respondIn.ChallengeResponses["USERNAME"] != "canonical-user" || f.idp.respondIn.ChallengeResponses["NEW_PASSWORD"] != "Str0ngNewPassw0rd!" {
+		t.Fatalf("unexpected challenge responses: %+v", f.idp.respondIn.ChallengeResponses)
+	}
+}
+
+func TestCompleteNewPasswordErrors(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want error
+	}{
+		{"expired challenge", &types.NotAuthorizedException{}, auth.ErrInvalidChallenge},
+		{"unknown user", &types.UserNotFoundException{}, auth.ErrInvalidChallenge},
+		{"weak password", &types.InvalidPasswordException{}, auth.ErrInvalidPassword},
+		{"too many attempts", &types.TooManyRequestsException{}, auth.ErrRateLimited},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.idp.respondErr = test.err
+			_, err := f.auth.CompleteNewPassword(context.Background(), auth.PasswordChallenge{
+				Username: "canonical-user",
+				Session:  "challenge-session",
+			}, "Str0ngNewPassw0rd!")
+			if !errors.Is(err, test.want) {
+				t.Fatalf("got %v, want %v", err, test.want)
+			}
+		})
+	}
+
+	f := newFixture(t)
+	f.idp.respondOut = &cognitoidentityprovider.RespondToAuthChallengeOutput{}
+	_, err := f.auth.CompleteNewPassword(context.Background(), auth.PasswordChallenge{
+		Username: "canonical-user",
+		Session:  "challenge-session",
+	}, "Str0ngNewPassw0rd!")
+	if !errors.Is(err, auth.ErrInvalidChallenge) {
+		t.Fatalf("missing authentication result: %v", err)
+	}
+}
+
+func ptr(value string) *string { return &value }
 
 func TestNewRequiresConfig(t *testing.T) {
 	if _, err := New(Config{}); err == nil {

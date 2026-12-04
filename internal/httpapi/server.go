@@ -48,7 +48,7 @@ func (s *server) Login(ctx context.Context, req api.LoginRequestObject) (api.Log
 	if email == "" {
 		return api.Login400JSONResponse(errBody(api.ErrorBodyCodeInvalid, "email is required")), nil
 	}
-	session, err := s.auth.Login(ctx, email, req.Body.Password)
+	result, err := s.auth.Login(ctx, email, req.Body.Password)
 	switch {
 	case errors.Is(err, auth.ErrInvalidCredentials):
 		return api.Login401JSONResponse(errBody(api.ErrorBodyCodeUnauthorized, "")), nil
@@ -57,7 +57,42 @@ func (s *server) Login(ctx context.Context, req api.LoginRequestObject) (api.Log
 	case err != nil:
 		return nil, err
 	}
-	return api.Login200JSONResponse(session), nil
+	if (result.Session == nil) == (result.Challenge == nil) {
+		return nil, errors.New("authenticator returned an invalid login result")
+	}
+	if result.Challenge != nil {
+		return api.Login202JSONResponse(api.PasswordChangeChallenge{
+			Challenge: "new_password_required",
+			Username:  result.Challenge.Username,
+			Session:   result.Challenge.Session,
+		}), nil
+	}
+	if result.Session == nil {
+		return nil, errors.New("authenticator returned an empty login result")
+	}
+	return api.Login200JSONResponse(*result.Session), nil
+}
+
+func (s *server) CompleteNewPassword(ctx context.Context, req api.CompleteNewPasswordRequestObject) (api.CompleteNewPasswordResponseObject, error) {
+	session, err := s.auth.CompleteNewPassword(ctx, auth.PasswordChallenge{
+		Username: req.Body.Username,
+		Session:  req.Body.Session,
+	}, req.Body.NewPassword)
+	switch {
+	case errors.Is(err, auth.ErrInvalidChallenge):
+		return api.CompleteNewPassword401JSONResponse{
+			UnauthorizedJSONResponse: api.UnauthorizedJSONResponse(errBody(api.ErrorBodyCodeUnauthorized, "")),
+		}, nil
+	case errors.Is(err, auth.ErrInvalidPassword):
+		return api.CompleteNewPassword422JSONResponse(errBody(api.ErrorBodyCodeInvalid, "")), nil
+	case errors.Is(err, auth.ErrRateLimited):
+		return api.CompleteNewPassword429JSONResponse{
+			RateLimitedJSONResponse: api.RateLimitedJSONResponse(errBody(api.ErrorBodyCodeRateLimited, "")),
+		}, nil
+	case err != nil:
+		return nil, err
+	}
+	return api.CompleteNewPassword200JSONResponse(session), nil
 }
 
 func (s *server) GetFleet(ctx context.Context, _ api.GetFleetRequestObject) (api.GetFleetResponseObject, error) {

@@ -68,9 +68,9 @@ usuario en el User Pool correcto y asignar los atributos `custom:role` (`admin`,
 cuenta: determinan autorización y aislamiento de datos.
 
 El cliente de Cognito permite que la app cambie solo la foto de perfil, no el rol ni la empresa.
-Establece una contraseña permanente durante el alta mediante el procedimiento de administrador;
-la API actual no completa desafíos `NEW_PASSWORD_REQUIRED` ni MFA. No envíes contraseñas por correo,
-chat o tickets.
+Cognito envía una contraseña temporal durante la invitación. En el primer inicio de sesión, la app
+permite establecer la contraseña permanente al completar `NEW_PASSWORD_REQUIRED`; MFA todavía no
+está implementado. No compartas contraseñas por correo, chat o tickets.
 
 ## Carga inicial de flota
 

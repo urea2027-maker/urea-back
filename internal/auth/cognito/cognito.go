@@ -29,6 +29,8 @@ import (
 type IDP interface {
 	InitiateAuth(ctx context.Context, in *cognitoidentityprovider.InitiateAuthInput,
 		opts ...func(*cognitoidentityprovider.Options)) (*cognitoidentityprovider.InitiateAuthOutput, error)
+	RespondToAuthChallenge(ctx context.Context, in *cognitoidentityprovider.RespondToAuthChallengeInput,
+		opts ...func(*cognitoidentityprovider.Options)) (*cognitoidentityprovider.RespondToAuthChallengeOutput, error)
 }
 
 type Config struct {
@@ -86,7 +88,7 @@ func (a *Auth) keyfunc(ctx context.Context) (keyfunc.Keyfunc, error) {
 	return k, nil
 }
 
-func (a *Auth) Login(ctx context.Context, email, password string) (api.Session, error) {
+func (a *Auth) Login(ctx context.Context, email, password string) (auth.LoginResult, error) {
 	out, err := a.cfg.Client.InitiateAuth(ctx, &cognitoidentityprovider.InitiateAuthInput{
 		AuthFlow:       types.AuthFlowTypeUserPasswordAuth,
 		ClientId:       &a.cfg.ClientID,
@@ -103,19 +105,75 @@ func (a *Auth) Login(ctx context.Context, email, password string) (api.Session, 
 		)
 		switch {
 		case errors.As(err, &notAuthorized), errors.As(err, &notFound), errors.As(err, &notConfirmed), errors.As(err, &resetNeeded):
-			return api.Session{}, auth.ErrInvalidCredentials
+			return auth.LoginResult{}, auth.ErrInvalidCredentials
+		case errors.As(err, &tooMany), errors.As(err, &limit):
+			return auth.LoginResult{}, auth.ErrRateLimited
+		}
+		return auth.LoginResult{}, fmt.Errorf("cognito: sign in: %w", err)
+	}
+	if out.AuthenticationResult != nil && out.AuthenticationResult.IdToken != nil {
+		session, err := a.sessionFromIDToken(ctx, *out.AuthenticationResult.IdToken)
+		if err != nil {
+			return auth.LoginResult{}, err
+		}
+		return auth.LoginResult{Session: &session}, nil
+	}
+	if out.ChallengeName == types.ChallengeNameTypeNewPasswordRequired {
+		if out.Session == nil || *out.Session == "" {
+			return auth.LoginResult{}, errors.New("cognito: new-password challenge did not include a session")
+		}
+		username := strings.TrimSpace(out.ChallengeParameters["USER_ID_FOR_SRP"])
+		if username == "" {
+			username = strings.TrimSpace(out.ChallengeParameters["USERNAME"])
+		}
+		if username == "" {
+			username = strings.TrimSpace(email)
+		}
+		challenge := auth.PasswordChallenge{Username: username, Session: *out.Session}
+		return auth.LoginResult{Challenge: &challenge}, nil
+	}
+	a.log.Warn("cognito: sign in ended in an unsupported challenge", "challenge", string(out.ChallengeName))
+	return auth.LoginResult{}, auth.ErrInvalidCredentials
+}
+
+func (a *Auth) CompleteNewPassword(ctx context.Context, challenge auth.PasswordChallenge, newPassword string) (api.Session, error) {
+	if strings.TrimSpace(challenge.Username) == "" || challenge.Session == "" || newPassword == "" {
+		return api.Session{}, auth.ErrInvalidChallenge
+	}
+	out, err := a.cfg.Client.RespondToAuthChallenge(ctx, &cognitoidentityprovider.RespondToAuthChallengeInput{
+		ChallengeName: types.ChallengeNameTypeNewPasswordRequired,
+		ClientId:      &a.cfg.ClientID,
+		Session:       &challenge.Session,
+		ChallengeResponses: map[string]string{
+			"USERNAME":     challenge.Username,
+			"NEW_PASSWORD": newPassword,
+		},
+	})
+	if err != nil {
+		var (
+			notAuthorized   *types.NotAuthorizedException
+			userNotFound    *types.UserNotFoundException
+			invalidPassword *types.InvalidPasswordException
+			tooMany         *types.TooManyRequestsException
+			limit           *types.LimitExceededException
+		)
+		switch {
+		case errors.As(err, &invalidPassword):
+			return api.Session{}, auth.ErrInvalidPassword
+		case errors.As(err, &notAuthorized), errors.As(err, &userNotFound):
+			return api.Session{}, auth.ErrInvalidChallenge
 		case errors.As(err, &tooMany), errors.As(err, &limit):
 			return api.Session{}, auth.ErrRateLimited
 		}
-		return api.Session{}, fmt.Errorf("cognito: sign in: %w", err)
+		return api.Session{}, fmt.Errorf("cognito: completing new-password challenge: %w", err)
 	}
 	if out.AuthenticationResult == nil || out.AuthenticationResult.IdToken == nil {
-		// A challenge (new password required, MFA...): this API does not handle them. Users are
-		// created with a permanent password (see docs/runbook.md).
-		a.log.Warn("cognito: sign in ended in a challenge", "challenge", string(out.ChallengeName))
-		return api.Session{}, auth.ErrInvalidCredentials
+		return api.Session{}, auth.ErrInvalidChallenge
 	}
-	token := *out.AuthenticationResult.IdToken
+	return a.sessionFromIDToken(ctx, *out.AuthenticationResult.IdToken)
+}
+
+func (a *Auth) sessionFromIDToken(ctx context.Context, token string) (api.Session, error) {
 	claims, err := a.Verify(ctx, token)
 	if err != nil {
 		return api.Session{}, fmt.Errorf("cognito: the token that was just issued is not valid: %w", err)

@@ -19,6 +19,10 @@ var (
 	// ErrInvalidToken: missing, malformed, expired or badly signed token, or one without the claims
 	// the API needs (role, company).
 	ErrInvalidToken = errors.New("auth: invalid token")
+	// ErrInvalidChallenge: the temporary Cognito session expired or cannot complete the challenge.
+	ErrInvalidChallenge = errors.New("auth: invalid or expired password challenge")
+	// ErrInvalidPassword: the new password does not satisfy the user pool policy.
+	ErrInvalidPassword = errors.New("auth: new password does not satisfy policy")
 )
 
 // Claims is who is calling. It only ever comes from a verified token.
@@ -41,8 +45,19 @@ func (c Claims) User() api.User {
 }
 
 type Authenticator interface {
-	Login(ctx context.Context, email, password string) (api.Session, error)
+	Login(ctx context.Context, email, password string) (LoginResult, error)
+	CompleteNewPassword(ctx context.Context, challenge PasswordChallenge, newPassword string) (api.Session, error)
 	Verify(ctx context.Context, token string) (Claims, error)
+}
+
+type LoginResult struct {
+	Session   *api.Session
+	Challenge *PasswordChallenge
+}
+
+type PasswordChallenge struct {
+	Username string
+	Session  string
 }
 
 // ValidRole reports whether r is one of the roles of the contract.

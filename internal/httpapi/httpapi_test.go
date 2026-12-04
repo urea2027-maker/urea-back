@@ -68,11 +68,14 @@ func newHarness(t *testing.T, wrap func(store.Store) store.Store, cors ...string
 	}
 	hs := &harness{t: t, h: h, spec: spec, router: router, auth: a, tokens: map[api.Role]string{}, company: seeddata.DemoCompany, logs: logs}
 	for _, u := range devauth.DemoUsers() {
-		s, err := a.Login(context.Background(), u.Claims.Email, devauth.DemoPassword)
+		result, err := a.Login(context.Background(), u.Claims.Email, devauth.DemoPassword)
 		if err != nil {
 			t.Fatal(err)
 		}
-		hs.tokens[u.Claims.Role] = s.Token
+		if result.Session == nil {
+			t.Fatal("demo login did not return a session")
+		}
+		hs.tokens[u.Claims.Role] = result.Session.Token
 	}
 	return hs
 }
@@ -187,7 +190,7 @@ func (h *harness) operations() []operation {
 
 func TestTheContractHasAllTheOperations(t *testing.T) {
 	h := newHarness(t, nil)
-	if n := len(h.operations()); n != 14 {
+	if n := len(h.operations()); n != 15 {
 		t.Fatalf("the contract has %d operations; if you added one, give it x-roles and update this number", n)
 	}
 }
@@ -601,9 +604,12 @@ func nowRFC() string { return time.Now().UTC().Format(time.RFC3339Nano) }
 // otherKeyToken is a valid-looking token signed by another instance, so with another key.
 func otherKeyToken(t *testing.T) string {
 	t.Helper()
-	s, err := devauth.New(devauth.DemoUsers()).Login(context.Background(), "demo@urea.com", devauth.DemoPassword)
+	result, err := devauth.New(devauth.DemoUsers()).Login(context.Background(), "demo@urea.com", devauth.DemoPassword)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return s.Token
+	if result.Session == nil {
+		t.Fatal("demo login did not return a session")
+	}
+	return result.Session.Token
 }

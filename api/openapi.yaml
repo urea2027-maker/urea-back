@@ -51,6 +51,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Session'
+        '202':
+          description: A new password is required before the user can sign in
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PasswordChangeChallenge'
         '400':
           description: Invalid input (shown as invalid credentials)
           content:
@@ -69,6 +75,31 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorBody'
+
+  /auth/new-password:
+    post:
+      tags: [Auth]
+      operationId: completeNewPassword
+      security: []
+      summary: Complete Cognito's first-login password challenge
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NewPasswordRequest'
+      responses:
+        default: { $ref: '#/components/responses/ServerError' }
+        '200':
+          description: Authenticated with the new permanent password
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '422': { $ref: '#/components/responses/Invalid' }
+        '429': { $ref: '#/components/responses/RateLimited' }
 
   /fleet:
     get:
@@ -436,6 +467,12 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorBody'
+    RateLimited:
+      description: Too many attempts; try again later
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorBody'
 
   schemas:
     ErrorBody:
@@ -463,6 +500,41 @@ components:
         password:
           type: string
           minLength: 1
+          maxLength: 256
+
+    PasswordChangeChallenge:
+      type: object
+      required: [challenge, username, session]
+      properties:
+        challenge:
+          type: string
+          description: Cognito challenge type; currently only new_password_required is supported.
+          example: new_password_required
+        username:
+          type: string
+          minLength: 1
+          maxLength: 128
+        session:
+          type: string
+          minLength: 1
+          maxLength: 4096
+          description: Short-lived Cognito challenge session. Keep only in memory; never log or persist it.
+
+    NewPasswordRequest:
+      type: object
+      required: [username, session, newPassword]
+      properties:
+        username:
+          type: string
+          minLength: 1
+          maxLength: 128
+        session:
+          type: string
+          minLength: 1
+          maxLength: 4096
+        newPassword:
+          type: string
+          minLength: 12
           maxLength: 256
 
     User:

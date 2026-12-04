@@ -56,7 +56,7 @@ func New(users []User) *Auth {
 	return &Auth{users: users, key: key, now: time.Now, ttl: 8 * time.Hour}
 }
 
-func (a *Auth) Login(_ context.Context, email, password string) (api.Session, error) {
+func (a *Auth) Login(_ context.Context, email, password string) (auth.LoginResult, error) {
 	email = strings.ToLower(strings.TrimSpace(email))
 	var found *User
 	for i := range a.users {
@@ -71,7 +71,7 @@ func (a *Auth) Login(_ context.Context, email, password string) (api.Session, er
 	}
 	ok := subtle.ConstantTimeCompare([]byte(password), []byte(want)) == 1
 	if found == nil || !ok {
-		return api.Session{}, auth.ErrInvalidCredentials
+		return auth.LoginResult{}, auth.ErrInvalidCredentials
 	}
 	c := found.Claims
 	tok := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
@@ -80,9 +80,14 @@ func (a *Auth) Login(_ context.Context, email, password string) (api.Session, er
 	})
 	signed, err := tok.SignedString(a.key)
 	if err != nil {
-		return api.Session{}, err
+		return auth.LoginResult{}, err
 	}
-	return api.Session{Token: signed, User: c.User()}, nil
+	session := api.Session{Token: signed, User: c.User()}
+	return auth.LoginResult{Session: &session}, nil
+}
+
+func (a *Auth) CompleteNewPassword(_ context.Context, _ auth.PasswordChallenge, _ string) (api.Session, error) {
+	return api.Session{}, auth.ErrInvalidChallenge
 }
 
 func (a *Auth) Verify(_ context.Context, token string) (auth.Claims, error) {
