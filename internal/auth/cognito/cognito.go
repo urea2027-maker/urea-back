@@ -151,6 +151,7 @@ func (a *Auth) CompleteNewPassword(ctx context.Context, challenge auth.PasswordC
 	})
 	if err != nil {
 		var (
+			codeMismatch     *types.CodeMismatchException
 			notAuthorized    *types.NotAuthorizedException
 			userNotFound     *types.UserNotFoundException
 			invalidParameter *types.InvalidParameterException
@@ -161,7 +162,7 @@ func (a *Auth) CompleteNewPassword(ctx context.Context, challenge auth.PasswordC
 		switch {
 		case errors.As(err, &invalidPassword):
 			return api.Session{}, auth.ErrInvalidPassword
-		case errors.As(err, &notAuthorized), errors.As(err, &userNotFound), errors.As(err, &invalidParameter):
+		case errors.As(err, &codeMismatch), errors.As(err, &notAuthorized), errors.As(err, &userNotFound), errors.As(err, &invalidParameter):
 			return api.Session{}, auth.ErrInvalidChallenge
 		case errors.As(err, &tooMany), errors.As(err, &limit):
 			return api.Session{}, auth.ErrRateLimited
