@@ -251,6 +251,7 @@ func TestCompleteNewPasswordErrors(t *testing.T) {
 	}{
 		{"expired challenge", &types.NotAuthorizedException{}, auth.ErrInvalidChallenge},
 		{"unknown user", &types.UserNotFoundException{}, auth.ErrInvalidChallenge},
+		{"invalid challenge parameters", &types.InvalidParameterException{}, auth.ErrInvalidChallenge},
 		{"weak password", &types.InvalidPasswordException{}, auth.ErrInvalidPassword},
 		{"too many attempts", &types.TooManyRequestsException{}, auth.ErrRateLimited},
 	}
