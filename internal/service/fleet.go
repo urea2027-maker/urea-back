@@ -43,7 +43,14 @@ func (s *Service) GetFleet(ctx context.Context, c auth.Claims) (api.FleetSnapsho
 			out.Trailers = append(out.Trailers, api.Vehicle{Plate: v.Plate})
 		}
 	}
+	profileByID := make(map[string]model.UserProfile, len(f.Users))
+	for _, u := range f.Users {
+		profileByID[u.ID] = u
+	}
 	for _, d := range f.Drivers {
+		if u, ok := profileByID[d.ID]; ok && u.Role == api.RoleDriver {
+			d.Phone = u.Phone
+		}
 		var pos *model.Position
 		if p, ok := f.Positions[d.ID]; ok {
 			pos = &p

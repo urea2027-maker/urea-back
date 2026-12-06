@@ -537,15 +537,22 @@ func Run(t *testing.T, newStore Factory) {
 
 	t.Run("the fleet snapshot", func(t *testing.T) {
 		e := setup(t, newStore)
-		if err := e.st.Commit(ctx, e.company, store.Writes{Users: []store.Put[model.UserProfile]{{Item: model.UserProfile{
-			ID: "maintenance-user", Name: "Maint", Email: "maint@example.com", Role: api.RoleMaintenance, Phone: "5567999999999",
-		}}}}); err != nil {
+		if err := e.st.Commit(ctx, e.company, store.Writes{Users: []store.Put[model.UserProfile]{
+			{Item: model.UserProfile{ID: "driver-user", Name: "Driver Urea", Email: "driver@example.com", Role: api.RoleDriver, Phone: "5511999991001"}},
+			{Item: model.UserProfile{ID: "maintenance-user", Name: "Maint", Email: "maint@example.com", Role: api.RoleMaintenance, Phone: "5567999999999"}},
+		}}); err != nil {
 			t.Fatal(err)
 		}
 		f, err := e.svc.GetFleet(ctx, e.admin)
 		ok(t, err)
+		var driverPhone string
+		for _, d := range f.Drivers {
+			if d.Id == "driver-user" {
+				driverPhone = d.Phone
+			}
+		}
 		if len(f.Tractors) != 1 || len(f.Trailers) != 1 || len(f.Drivers) != 3 || f.ServiceOrders == nil ||
-			len(f.MaintenanceContacts) != 1 || f.MaintenanceContacts[0].Phone != "5567999999999" {
+			driverPhone != "5511999991001" || len(f.MaintenanceContacts) != 1 || f.MaintenanceContacts[0].Phone != "5567999999999" {
 			t.Fatalf("%+v", f)
 		}
 		maintenance, err := e.svc.GetFleet(ctx, e.maint)

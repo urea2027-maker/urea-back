@@ -69,11 +69,11 @@ cuenta: determinan autorización y aislamiento de datos.
 
 Los teléfonos de WhatsApp son datos de perfil y se guardan en DynamoDB, nunca en variables `VITE_*`.
 Los perfiles se particionan por empresa con sort key `F#U#<Cognito sub>` e incluyen nombre, correo,
-rol y teléfono internacional en dígitos. El teléfono del conductor existente también está en su
-registro `F#D#<sub>` y es el valor que consume la ficha de flota. `GET /fleet` devuelve los contactos
-de mantenimiento únicamente a administradores. El aprovisionamiento futuro de usuarios desde Urea
-debe crear también el perfil DynamoDB con su teléfono; la pantalla de creación de usuarios aún no
-forma parte de la aplicación.
+rol y teléfono internacional en dígitos. El perfil DynamoDB es la fuente de verdad del teléfono del
+conductor; el campo del registro `F#D#<sub>` se mantiene como respaldo para datos antiguos. `GET /fleet`
+devuelve los contactos de mantenimiento únicamente a administradores. El aprovisionamiento futuro de
+usuarios desde Urea debe crear también el perfil DynamoDB con su teléfono; la pantalla de creación de
+usuarios aún no forma parte de la aplicación.
 
 El cliente de Cognito permite que la app cambie solo la foto de perfil, no el rol ni la empresa.
 Cognito envía una contraseña temporal durante la invitación. En el primer inicio de sesión, la app
