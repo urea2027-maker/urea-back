@@ -741,9 +741,22 @@ components:
         position:
           $ref: '#/components/schemas/GeoPoint'
 
+    WhatsAppContact:
+      type: object
+      required: [id, name, phone]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        phone:
+          type: string
+          pattern: '^[0-9]{8,15}$'
+          description: Digits only, with country code. Returned only to administrators.
+
     FleetSnapshot:
       type: object
-      required: [tractors, trailers, drivers, serviceOrders]
+      required: [tractors, trailers, drivers, serviceOrders, maintenanceContacts]
       properties:
         tractors:
           type: array
@@ -761,6 +774,11 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ServiceOrder'
+        maintenanceContacts:
+          type: array
+          description: Maintenance WhatsApp contacts; empty unless the caller is an administrator.
+          items:
+            $ref: '#/components/schemas/WhatsAppContact'
 
     InspectionResult:
       type: string

@@ -99,6 +99,7 @@ func (st *Store) checkCompany(company string) error {
 func orderNum(number int) string { return fmt.Sprintf("%010d", number) }
 
 func skDriver(id string) string { return "F#D#" + id }
+func skUser(id string) string   { return "F#U#" + id }
 func skTrip(id string) string   { return "T#" + id }
 func skPos(id string) string    { return "F#P#" + id }
 func skOrder(num int) string    { return "F#O#" + orderNum(num) }
@@ -201,6 +202,12 @@ func (st *Store) GetFleet(ctx context.Context, company string) (store.Fleet, err
 				return store.Fleet{}, err
 			}
 			f.Drivers = append(f.Drivers, d)
+		case strings.HasPrefix(sk, "F#U#"):
+			u, _, err := unmarshal[model.UserProfile](m)
+			if err != nil {
+				return store.Fleet{}, err
+			}
+			f.Users = append(f.Users, u)
 		case strings.HasPrefix(sk, "F#V#"):
 			v, _, err := unmarshal[model.Vehicle](m)
 			if err != nil {
@@ -225,6 +232,7 @@ func (st *Store) GetFleet(ctx context.Context, company string) (store.Fleet, err
 		a, b := f.Vehicles[i], f.Vehicles[j]
 		return a.Kind < b.Kind || a.Kind == b.Kind && a.Plate < b.Plate
 	})
+	sort.Slice(f.Users, func(i, j int) bool { return f.Users[i].ID < f.Users[j].ID })
 	return f, nil // drivers and orders already come sorted by their keys
 }
 
@@ -322,6 +330,9 @@ func (st *Store) Commit(ctx context.Context, company string, w store.Writes) err
 	}
 	for _, p := range w.Drivers {
 		ws = append(ws, write{sk: skDriver(p.Item.ID), body: body(p.Item), expect: p.Version})
+	}
+	for _, p := range w.Users {
+		ws = append(ws, write{sk: skUser(p.Item.ID), body: body(p.Item), expect: p.Version})
 	}
 	for _, p := range w.Trips {
 		ws = append(ws, write{sk: skTrip(p.Item.DriverID), body: body(p.Item), expect: p.Version})

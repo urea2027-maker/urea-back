@@ -147,7 +147,7 @@ describe('api', () => {
       expect(a).not.toMatch(/Scan|Delete|List|CreateTable|UpdateTable/);
     }
     expect(actions.sort()).toEqual(
-      ['dynamodb:BatchWriteItem', 'dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:Query', 'dynamodb:UpdateItem', 's3:GetObject', 's3:PutObject'].sort(),
+      ['dynamodb:BatchWriteItem', 'dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:Query', 'dynamodb:TransactWriteItems', 'dynamodb:UpdateItem', 's3:GetObject', 's3:PutObject'].sort(),
     );
     for (const s of statements) {
       expect(JSON.stringify(s.Resource)).not.toBe('"*"');

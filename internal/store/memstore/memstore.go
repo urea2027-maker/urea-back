@@ -22,6 +22,7 @@ type versioned struct {
 type company struct {
 	vehicles   map[string]versioned // kind/plate
 	drivers    map[string]versioned
+	users      map[string]versioned
 	trips      map[string]versioned
 	orders     map[string]versioned // order id
 	seq        versioned
@@ -46,7 +47,7 @@ func (s *Store) co(id string) (*company, error) {
 	c := s.companies[id]
 	if c == nil {
 		c = &company{
-			vehicles: map[string]versioned{}, drivers: map[string]versioned{}, trips: map[string]versioned{},
+			vehicles: map[string]versioned{}, drivers: map[string]versioned{}, users: map[string]versioned{}, trips: map[string]versioned{},
 			orders: map[string]versioned{}, positions: map[string]model.Position{},
 			violations: map[string][]api.SpeedViolation{}, telemetry: map[string][]api.TelemetrySample{},
 		}
@@ -93,6 +94,9 @@ func (s *Store) GetFleet(_ context.Context, companyID string) (store.Fleet, erro
 	for _, e := range c.drivers {
 		f.Drivers = append(f.Drivers, dec[model.Driver](e.data))
 	}
+	for _, e := range c.users {
+		f.Users = append(f.Users, dec[model.UserProfile](e.data))
+	}
 	for _, e := range c.orders {
 		f.Orders = append(f.Orders, dec[api.ServiceOrder](e.data))
 	}
@@ -104,6 +108,7 @@ func (s *Store) GetFleet(_ context.Context, companyID string) (store.Fleet, erro
 		return a.Kind < b.Kind || a.Kind == b.Kind && a.Plate < b.Plate
 	})
 	sort.Slice(f.Drivers, func(i, j int) bool { return f.Drivers[i].ID < f.Drivers[j].ID })
+	sort.Slice(f.Users, func(i, j int) bool { return f.Users[i].ID < f.Users[j].ID })
 	sortOrders(f.Orders)
 	return f, nil
 }
@@ -242,6 +247,11 @@ func (s *Store) Commit(_ context.Context, companyID string, w store.Writes) erro
 	}
 	for _, p := range w.Drivers {
 		if err := stage(c.drivers, p.Item.ID, p.Item, p.Version); err != nil {
+			return err
+		}
+	}
+	for _, p := range w.Users {
+		if err := stage(c.users, p.Item.ID, p.Item, p.Version); err != nil {
 			return err
 		}
 	}

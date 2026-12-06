@@ -34,6 +34,7 @@ func (s *Service) GetFleet(ctx context.Context, c auth.Claims) (api.FleetSnapsho
 	out := api.FleetSnapshot{
 		Tractors: []api.Vehicle{}, Trailers: []api.Vehicle{},
 		Drivers: make([]api.Driver, 0, len(f.Drivers)), ServiceOrders: s.orderViews(ctx, f.Orders),
+		MaintenanceContacts: []api.WhatsAppContact{},
 	}
 	for _, v := range f.Vehicles {
 		if v.Kind == model.Tractor {
@@ -48,6 +49,15 @@ func (s *Service) GetFleet(ctx context.Context, c auth.Claims) (api.FleetSnapsho
 			pos = &p
 		}
 		out.Drivers = append(out.Drivers, driverView(d, pos))
+	}
+	if c.Role == api.RoleAdmin {
+		for _, u := range f.Users {
+			if u.Role == api.RoleMaintenance {
+				out.MaintenanceContacts = append(out.MaintenanceContacts, api.WhatsAppContact{
+					Id: u.ID, Name: u.Name, Phone: u.Phone,
+				})
+			}
+		}
 	}
 	return out, nil
 }

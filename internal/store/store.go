@@ -53,6 +53,7 @@ type Put[T any] struct {
 type Writes struct {
 	Vehicles []Put[model.Vehicle]
 	Drivers  []Put[model.Driver]
+	Users    []Put[model.UserProfile]
 	Trips    []Put[model.Trip]
 	Orders   []Put[api.ServiceOrder]
 	// OrderSeq is the last order number handed out; it moves in the same Commit as the new order.
@@ -63,6 +64,7 @@ type Writes struct {
 type Fleet struct {
 	Vehicles  []model.Vehicle
 	Drivers   []model.Driver
+	Users     []model.UserProfile
 	Orders    []api.ServiceOrder
 	Positions map[string]model.Position // by driver id
 }
@@ -119,6 +121,18 @@ func OrderNumber(id string) (int, bool) {
 	return n, true
 }
 
+func validPhone(phone string) bool {
+	if len(phone) < 8 || len(phone) > 15 {
+		return false
+	}
+	for _, r := range phone {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 // Validate checks what every adapter must reject before touching the database: unsafe ids, the same
 // item twice, an empty or oversized batch, and an order whose id is not OS-<n>.
 func (w Writes) Validate() error {
@@ -146,6 +160,16 @@ func (w Writes) Validate() error {
 			return fmt.Errorf("%w: driver id", ErrInvalid)
 		}
 		if err := add("driver", p.Item.ID); err != nil {
+			return err
+		}
+		count++
+	}
+	for _, p := range w.Users {
+		if !ValidID(p.Item.ID) || !validPhone(p.Item.Phone) ||
+			(p.Item.Role != api.RoleAdmin && p.Item.Role != api.RoleDriver && p.Item.Role != api.RoleMaintenance) {
+			return fmt.Errorf("%w: user profile", ErrInvalid)
+		}
+		if err := add("user", p.Item.ID); err != nil {
 			return err
 		}
 		count++

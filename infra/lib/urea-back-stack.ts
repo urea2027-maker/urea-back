@@ -137,7 +137,7 @@ export class UreaBackStack extends cdk.Stack {
     this.fn.addToRolePolicy(
       new iam.PolicyStatement({
         sid: 'DataTable',
-        actions: ['dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:Query', 'dynamodb:BatchWriteItem'],
+        actions: ['dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:Query', 'dynamodb:BatchWriteItem', 'dynamodb:TransactWriteItems'],
         resources: [this.table.tableArn, `${this.table.tableArn}/index/${ORDERS_BY_DRIVER_INDEX}`],
       }),
     );

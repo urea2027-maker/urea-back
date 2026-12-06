@@ -47,6 +47,7 @@ describe('Go code and stack agree', () => {
       'st.db.PutItem': 'dynamodb:PutItem',
       'st.db.Query': 'dynamodb:Query',
       'st.db.BatchWriteItem': 'dynamodb:BatchWriteItem',
+      'st.db.TransactWriteItems': 'dynamodb:TransactWriteItems',
       'types.Update{': 'dynamodb:UpdateItem',
       'types.Put{': 'dynamodb:PutItem',
     };

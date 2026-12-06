@@ -89,6 +89,27 @@ func Run(t *testing.T, newStore Factory) {
 		}
 	})
 
+	t.Run("company user contacts are stored and versioned", func(t *testing.T) {
+		s, co := newStore(t), newCompany()
+		profile := model.UserProfile{
+			ID: "maintenance-1", Name: "Maintenance", Email: "maint@example.com",
+			Role: api.RoleMaintenance, Phone: "5567999999999",
+		}
+		must(t, s.Commit(ctx, co, store.Writes{Users: []store.Put[model.UserProfile]{{Item: profile}}}))
+		fleet, err := s.GetFleet(ctx, co)
+		must(t, err)
+		if len(fleet.Users) != 1 || fleet.Users[0] != profile {
+			t.Fatalf("got profiles %+v", fleet.Users)
+		}
+		profile.Phone = "5511999999999"
+		must(t, s.Commit(ctx, co, store.Writes{Users: []store.Put[model.UserProfile]{{Item: profile, Version: 1}}}))
+		fleet, err = s.GetFleet(ctx, co)
+		must(t, err)
+		if fleet.Users[0].Phone != "5511999999999" {
+			t.Fatalf("phone not updated: %+v", fleet.Users[0])
+		}
+	})
+
 	t.Run("creating twice conflicts", func(t *testing.T) {
 		s, co := newStore(t), newCompany()
 		w := store.Writes{Drivers: []store.Put[model.Driver]{{Item: driver("d1")}}}

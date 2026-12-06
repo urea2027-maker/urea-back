@@ -67,6 +67,14 @@ usuario en el User Pool correcto y asignar los atributos `custom:role` (`admin`,
 `driver`) y `custom:companyId` (slug de empresa). Comprueba esos atributos antes de habilitar la
 cuenta: determinan autorización y aislamiento de datos.
 
+Los teléfonos de WhatsApp son datos de perfil y se guardan en DynamoDB, nunca en variables `VITE_*`.
+Los perfiles se particionan por empresa con sort key `F#U#<Cognito sub>` e incluyen nombre, correo,
+rol y teléfono internacional en dígitos. El teléfono del conductor existente también está en su
+registro `F#D#<sub>` y es el valor que consume la ficha de flota. `GET /fleet` devuelve los contactos
+de mantenimiento únicamente a administradores. El aprovisionamiento futuro de usuarios desde Urea
+debe crear también el perfil DynamoDB con su teléfono; la pantalla de creación de usuarios aún no
+forma parte de la aplicación.
+
 El cliente de Cognito permite que la app cambie solo la foto de perfil, no el rol ni la empresa.
 Cognito envía una contraseña temporal durante la invitación. En el primer inicio de sesión, la app
 permite establecer la contraseña permanente al completar `NEW_PASSWORD_REQUIRED`; MFA todavía no
