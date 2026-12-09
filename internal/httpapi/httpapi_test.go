@@ -22,6 +22,7 @@ import (
 	"github.com/urea2027-maker/urea-back/internal/auth"
 	"github.com/urea2027-maker/urea-back/internal/auth/devauth"
 	"github.com/urea2027-maker/urea-back/internal/httpapi"
+	"github.com/urea2027-maker/urea-back/internal/model"
 	"github.com/urea2027-maker/urea-back/internal/seeddata"
 	"github.com/urea2027-maker/urea-back/internal/service"
 	"github.com/urea2027-maker/urea-back/internal/service/servicetest"
@@ -398,6 +399,29 @@ func TestLogin(t *testing.T) {
 	}
 	// The password is never echoed back or written to the logs.
 	h.do(http.MethodPost, "/auth/login", "", map[string]string{"email": "driver@urea.com", "password": "S3cretPassw0rd!"})
+}
+
+func TestLoginIncludesTheUserProfileAvatar(t *testing.T) {
+	h := newHarness(t, nil)
+	profile := model.UserProfile{
+		ID: "driver-user", Name: "Driver Urea", FirstName: "Driver", LastName: "Urea",
+		Email: "driver@urea.com", Role: api.RoleDriver, Phone: "5511999990000",
+		AvatarPhoto: "fake://white-martins/avatar-1",
+	}
+	if err := h.store.Commit(context.Background(), h.company, store.Writes{Users: []store.Put[model.UserProfile]{{Item: profile}}}); err != nil {
+		t.Fatal(err)
+	}
+	r := h.do(http.MethodPost, "/auth/login", "", map[string]string{
+		"email": "driver@urea.com", "password": devauth.DemoPassword,
+	})
+	if r.status != http.StatusOK {
+		t.Fatalf("login returned %d: %s", r.status, r.body)
+	}
+	var session api.Session
+	r.json(t, &session)
+	if session.User.AvatarUrl == nil || *session.User.AvatarUrl != "https://photos.test/white-martins/avatar-1" {
+		t.Fatalf("login user avatar URL = %v", session.User.AvatarUrl)
+	}
 	if strings.Contains(h.logs.String(), "S3cretPassw0rd!") {
 		t.Fatal("the password reached the logs")
 	}

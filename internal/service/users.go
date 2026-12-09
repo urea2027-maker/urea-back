@@ -20,6 +20,25 @@ import (
 var adminPhonePattern = regexp.MustCompile(`^[0-9]{8,15}$`)
 var adminEmailPattern = regexp.MustCompile(`^[^@\s]+@[^@\s]+\.[^@\s]+$`)
 
+func (s *Service) UserWithProfileAvatar(ctx context.Context, user api.User) (api.User, error) {
+	profile, err := s.store.GetUser(ctx, user.CompanyId, user.Id)
+	if errors.Is(err, store.ErrNotFound) {
+		return user, nil
+	}
+	if err != nil {
+		return api.User{}, err
+	}
+	if profile.Item.AvatarPhoto == "" {
+		return user, nil
+	}
+	url, err := s.photos.URL(ctx, profile.Item.AvatarPhoto)
+	if err != nil {
+		return api.User{}, fmt.Errorf("service: signing session avatar: %w", err)
+	}
+	user.AvatarUrl = &url
+	return user, nil
+}
+
 func normalizeAdminUser(in api.SaveAdminUser) (api.SaveAdminUser, error) {
 	in.FirstName = strings.TrimSpace(in.FirstName)
 	in.LastName = strings.TrimSpace(in.LastName)

@@ -81,7 +81,8 @@ sube como JPG/PNG de hasta 5 MiB y la API devuelve URLs firmadas temporales. El 
 fuente de verdad del teléfono del conductor; el campo del registro `F#D#<sub>` se mantiene como
 respaldo para datos antiguos. Los perfiles anteriores sin teléfono se muestran como no configurados;
 actualízalos desde Gestión de usuarios y no asumas que el número legado es vigente. `GET /fleet`
-devuelve los contactos de mantenimiento únicamente a administradores.
+devuelve los contactos de mantenimiento únicamente a administradores. El login también resuelve la
+foto del perfil en una URL firmada temporal para el encabezado de la sesión.
 
 Eliminar una cuenta deshabilita Cognito, elimina perfil y conductor activo cuando corresponde, pero
 conserva órdenes y viajes históricos. No se puede eliminar la cuenta propia, el último administrador

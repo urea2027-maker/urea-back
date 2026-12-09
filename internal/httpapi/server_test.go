@@ -7,6 +7,9 @@ import (
 
 	"github.com/urea2027-maker/urea-back/internal/api"
 	"github.com/urea2027-maker/urea-back/internal/auth"
+	"github.com/urea2027-maker/urea-back/internal/service"
+	"github.com/urea2027-maker/urea-back/internal/service/servicetest"
+	"github.com/urea2027-maker/urea-back/internal/store/memstore"
 )
 
 type challengeAuthenticator struct {
@@ -41,7 +44,7 @@ func TestNewPasswordChallengeHandlers(t *testing.T) {
 		loginResult: auth.LoginResult{Challenge: challenge},
 		completed:   completed,
 	}
-	s := &server{auth: authenticator}
+	s := &server{auth: authenticator, svc: service.New(service.Config{Store: memstore.New(), Photos: servicetest.FakePhotos{}})}
 
 	loginResponse, err := s.Login(context.Background(), api.LoginRequestObject{
 		Body: &api.LoginRequest{Email: "admin@example.com", Password: "temporary"},

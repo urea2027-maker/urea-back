@@ -70,7 +70,12 @@ func (s *server) Login(ctx context.Context, req api.LoginRequestObject) (api.Log
 	if result.Session == nil {
 		return nil, errors.New("authenticator returned an empty login result")
 	}
-	return api.Login200JSONResponse(*result.Session), nil
+	session := *result.Session
+	session.User, err = s.svc.UserWithProfileAvatar(ctx, session.User)
+	if err != nil {
+		return nil, err
+	}
+	return api.Login200JSONResponse(session), nil
 }
 
 func (s *server) CompleteNewPassword(ctx context.Context, req api.CompleteNewPasswordRequestObject) (api.CompleteNewPasswordResponseObject, error) {
@@ -90,6 +95,10 @@ func (s *server) CompleteNewPassword(ctx context.Context, req api.CompleteNewPas
 			RateLimitedJSONResponse: api.RateLimitedJSONResponse(errBody(api.ErrorBodyCodeRateLimited, "")),
 		}, nil
 	case err != nil:
+		return nil, err
+	}
+	session.User, err = s.svc.UserWithProfileAvatar(ctx, session.User)
+	if err != nil {
 		return nil, err
 	}
 	return api.CompleteNewPassword200JSONResponse(session), nil
