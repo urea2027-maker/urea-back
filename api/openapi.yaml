@@ -26,11 +26,101 @@ tags:
   - name: Auth
   - name: Fleet
     description: Admin and maintenance views of the company fleet.
+  - name: Users
+    description: Admin-only user directory for the token's company.
   - name: Driver
     description: The signed-in driver's own trip. The driver is always the token's user.
   - name: Uploads
 
 paths:
+  /admin/users:
+    get:
+      tags: [Users]
+      operationId: listAdminUsers
+      summary: List users of the administrator's company
+      x-roles: [admin]
+      responses:
+        default: { $ref: '#/components/responses/ServerError' }
+        '200':
+          description: Company user directory
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminUserList'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Users]
+      operationId: createAdminUser
+      summary: Invite a new user to the administrator's company
+      x-roles: [admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SaveAdminUser'
+      responses:
+        default: { $ref: '#/components/responses/ServerError' }
+        '201':
+          description: User created and invitation sent
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminUser'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Blocked' }
+        '422': { $ref: '#/components/responses/Invalid' }
+
+  /admin/users/{userId}:
+    parameters:
+      - name: userId
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 64
+          pattern: '^[A-Za-z0-9._-]+$'
+    put:
+      tags: [Users]
+      operationId: updateAdminUser
+      summary: Update an existing user in the administrator's company
+      x-roles: [admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SaveAdminUser'
+      responses:
+        default: { $ref: '#/components/responses/ServerError' }
+        '200':
+          description: Updated user
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminUser'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Blocked' }
+        '422': { $ref: '#/components/responses/Invalid' }
+    delete:
+      tags: [Users]
+      operationId: deleteAdminUser
+      summary: Permanently remove a user from the administrator's company
+      x-roles: [admin]
+      responses:
+        default: { $ref: '#/components/responses/ServerError' }
+        '204':
+          description: User deleted
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Blocked' }
+
   /auth/login:
     post:
       tags: [Auth]
@@ -386,8 +476,9 @@ paths:
       summary: Get a signed URL to upload a photo
       description: |
         The client uploads the file with `PUT` to `uploadUrl`, sending exactly the declared
-        `Content-Type` and `Content-Length`, and then sends `photoRef` in the order or release.
-        Only images up to 10 MB. A `photoRef` is only accepted from the company that created it.
+        `Content-Type` and `Content-Length`, and then sends `photoRef` in the order, release or user
+        profile. Order photos allow the existing types up to 10 MB; avatar photos allow only JPEG/PNG
+        up to 5 MiB. A `photoRef` is only accepted from the company that created it.
       x-roles: [admin, driver, maintenance]
       requestBody:
         required: true
@@ -881,6 +972,81 @@ components:
           type: integer
           minimum: 1
           maximum: 10485760
+        purpose:
+          type: string
+          enum: [order, avatar]
+          default: order
+          description: Avatar uploads accept only JPEG/PNG up to 5 MiB; order uploads retain their existing limits.
+
+    AdminUser:
+      type: object
+      required: [id, firstName, lastName, email, phone, role, createdAt]
+      properties:
+        id:
+          type: string
+          description: Cognito subject; immutable.
+        firstName:
+          type: string
+        lastName:
+          type: string
+        email:
+          type: string
+          format: email
+        phone:
+          type: string
+          description: International WhatsApp number, digits only.
+        role:
+          $ref: '#/components/schemas/Role'
+        avatarUrl:
+          type: string
+          nullable: true
+          description: Short-lived URL for the private avatar, or null when using the default.
+        createdAt:
+          type: string
+          format: date-time
+
+    AdminUserList:
+      type: object
+      required: [users]
+      properties:
+        users:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminUser'
+
+    SaveAdminUser:
+      type: object
+      required: [firstName, lastName, email, phone, role]
+      properties:
+        firstName:
+          type: string
+          minLength: 1
+          maxLength: 80
+        lastName:
+          type: string
+          minLength: 1
+          maxLength: 80
+        email:
+          type: string
+          format: email
+          maxLength: 254
+          description: Required for creation; immutable in user management because email changes require user verification.
+        phone:
+          type: string
+          minLength: 8
+          maxLength: 15
+          pattern: '^[0-9]{8,15}$'
+        role:
+          $ref: '#/components/schemas/Role'
+        avatarPhotoRef:
+          type: string
+          minLength: 1
+          maxLength: 1024
+          description: Private photoRef returned by POST /uploads with purpose avatar; omit to keep the current photo.
+        removeAvatar:
+          type: boolean
+          default: false
+          description: Set true when an existing avatar must be removed; mutually exclusive with avatarPhotoRef.
 
     Upload:
       type: object

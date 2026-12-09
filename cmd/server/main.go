@@ -106,15 +106,23 @@ func run(log *slog.Logger) error {
 	}
 
 	var a auth.Authenticator
+	var userDirectory service.UserDirectory
 	switch authKind {
 	case "dev":
-		a = devauth.New(devauth.DemoUsers())
+		devAuth := devauth.New(devauth.DemoUsers())
+		a = devAuth
+		userDirectory = devAuth
 		log.Warn("development login: demo@urea.com, driver@urea.com, maintenance@urea.com, password " + devauth.DemoPassword)
 	case "cognito":
+		idp := cognitoidentityprovider.NewFromConfig(cfg)
+		poolID := env("COGNITO_USER_POOL_ID", "")
 		a, err = cognito.New(cognito.Config{
-			Region: cfg.Region, UserPoolID: env("COGNITO_USER_POOL_ID", ""), ClientID: env("COGNITO_CLIENT_ID", ""),
-			Client: cognitoidentityprovider.NewFromConfig(cfg), Log: log,
+			Region: cfg.Region, UserPoolID: poolID, ClientID: env("COGNITO_CLIENT_ID", ""), Client: idp, Log: log,
 		})
+		if err != nil {
+			return err
+		}
+		userDirectory, err = cognito.NewUserDirectory(poolID, idp)
 		if err != nil {
 			return err
 		}
@@ -131,7 +139,7 @@ func run(log *slog.Logger) error {
 		photos, extra[devphotos.Prefix] = dev, dev.Handler()
 	}
 
-	svc := service.New(service.Config{Store: st, Photos: photos, Log: log})
+	svc := service.New(service.Config{Store: st, Photos: photos, UserDirectory: userDirectory, Log: log})
 	h, err := httpapi.New(httpapi.Deps{
 		Svc: svc, Auth: a, Log: log, Extra: extra,
 		CORSOrigins: strings.Split(env("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173"), ","),

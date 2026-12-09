@@ -49,6 +49,19 @@ type Put[T any] struct {
 	Version int64
 }
 
+type DeleteKind string
+
+const (
+	DeleteDriver DeleteKind = "driver"
+	DeleteUser   DeleteKind = "user"
+)
+
+type Delete struct {
+	Kind    DeleteKind
+	ID      string
+	Version int64
+}
+
 // Writes is what one Commit applies atomically.
 type Writes struct {
 	Vehicles []Put[model.Vehicle]
@@ -56,6 +69,7 @@ type Writes struct {
 	Users    []Put[model.UserProfile]
 	Trips    []Put[model.Trip]
 	Orders   []Put[api.ServiceOrder]
+	Deletes  []Delete
 	// OrderSeq is the last order number handed out; it moves in the same Commit as the new order.
 	OrderSeq *Put[int]
 }
@@ -71,7 +85,9 @@ type Fleet struct {
 
 type Store interface {
 	GetFleet(ctx context.Context, companyID string) (Fleet, error)
+	ListUserProfiles(ctx context.Context, companyID string) ([]model.UserProfile, error)
 	GetDriver(ctx context.Context, companyID, driverID string) (Versioned[model.Driver], error)
+	GetUser(ctx context.Context, companyID, userID string) (Versioned[model.UserProfile], error)
 	GetTrip(ctx context.Context, companyID, driverID string) (Versioned[model.Trip], error)
 	GetOrder(ctx context.Context, companyID, orderID string) (Versioned[api.ServiceOrder], error)
 	// ListOrdersByDriver returns every order of the driver, oldest first.
@@ -188,6 +204,15 @@ func (w Writes) Validate() error {
 			return fmt.Errorf("%w: order %q", ErrInvalid, p.Item.Id)
 		}
 		if err := add("order", p.Item.Id); err != nil {
+			return err
+		}
+		count++
+	}
+	for _, d := range w.Deletes {
+		if !ValidID(d.ID) || d.Version < 1 || (d.Kind != DeleteDriver && d.Kind != DeleteUser) {
+			return fmt.Errorf("%w: delete %q/%q", ErrInvalid, d.Kind, d.ID)
+		}
+		if err := add(string(d.Kind), d.ID); err != nil {
 			return err
 		}
 		count++

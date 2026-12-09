@@ -24,11 +24,15 @@ type Driver struct {
 // UserProfile is the company-directory record keyed by the Cognito subject. Its phone is the
 // WhatsApp contact number and remains in DynamoDB, never in the public frontend bundle.
 type UserProfile struct {
-	ID    string   `json:"id"`
-	Name  string   `json:"name"`
-	Email string   `json:"email"`
-	Role  api.Role `json:"role"`
-	Phone string   `json:"phone"`
+	ID          string    `json:"id"`
+	Name        string    `json:"name"`
+	FirstName   string    `json:"firstName,omitempty"`
+	LastName    string    `json:"lastName,omitempty"`
+	Email       string    `json:"email"`
+	Role        api.Role  `json:"role"`
+	Phone       string    `json:"phone"`
+	CreatedAt   time.Time `json:"createdAt,omitempty"`
+	AvatarPhoto string    `json:"avatarPhoto,omitempty"`
 }
 
 // Trip is the stored part of api.DriverTrip. The service orders and the position are added when the

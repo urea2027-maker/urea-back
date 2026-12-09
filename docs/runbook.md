@@ -68,15 +68,28 @@ usuario en el User Pool correcto y asignar los atributos `custom:role` (`admin`,
 cuenta: determinan autorización y aislamiento de datos.
 
 Los teléfonos de WhatsApp son datos de perfil y se guardan en DynamoDB, nunca en variables `VITE_*`.
-Los perfiles se particionan por empresa con sort key `F#U#<Cognito sub>` e incluyen nombre, correo,
-rol y teléfono internacional en dígitos. El perfil DynamoDB es la fuente de verdad del teléfono del
-conductor; el campo del registro `F#D#<sub>` se mantiene como respaldo para datos antiguos. `GET /fleet`
-devuelve los contactos de mantenimiento únicamente a administradores. El aprovisionamiento futuro de
-usuarios desde Urea debe crear también el perfil DynamoDB con su teléfono; la pantalla de creación de
-usuarios aún no forma parte de la aplicación.
+Los administradores gestionan usuarios desde **Administración → Gestión de usuarios**. El correo es
+obligatorio: Cognito envía una invitación con contraseña temporal. El rol y la empresa se asignan desde
+el servidor; el cliente no puede enviar ni cambiar `companyId`. Crear un conductor crea su cuenta y
+perfil, pero no vehículo ni viaje: hay que completar esa asignación antes de que pueda operar.
+El correo de acceso se define al crear la cuenta y queda de solo lectura en esta pantalla; cambiarlo
+requiere un flujo separado de verificación de la nueva dirección.
 
-El cliente de Cognito permite que la app cambie solo la foto de perfil, no el rol ni la empresa.
-Cognito envía una contraseña temporal durante la invitación. En el primer inicio de sesión, la app
+Los perfiles se particionan por empresa con sort key `F#U#<Cognito sub>` e incluyen nombre, correo,
+rol, fecha de registro, teléfono internacional en dígitos y referencia privada de foto. La foto se
+sube como JPG/PNG de hasta 5 MiB y la API devuelve URLs firmadas temporales. El perfil DynamoDB es la
+fuente de verdad del teléfono del conductor; el campo del registro `F#D#<sub>` se mantiene como
+respaldo para datos antiguos. Los perfiles anteriores sin teléfono se muestran como no configurados;
+actualízalos desde Gestión de usuarios y no asumas que el número legado es vigente. `GET /fleet`
+devuelve los contactos de mantenimiento únicamente a administradores.
+
+Eliminar una cuenta deshabilita Cognito, elimina perfil y conductor activo cuando corresponde, pero
+conserva órdenes y viajes históricos. No se puede eliminar la cuenta propia, el último administrador
+ni un conductor con una orden de servicio activa.
+
+El cliente de Cognito permite que el usuario cambie solo su foto, no el rol ni la empresa; estos
+atributos se administran desde la sección de usuarios. Cognito envía una contraseña temporal durante
+la invitación. En el primer inicio de sesión, la app
 permite establecer la contraseña permanente al completar `NEW_PASSWORD_REQUIRED`; MFA todavía no
 está implementado. No compartas contraseñas por correo, chat o tickets.
 

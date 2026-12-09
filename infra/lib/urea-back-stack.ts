@@ -148,6 +148,20 @@ export class UreaBackStack extends cdk.Stack {
         resources: [this.photos.arnForObjects('*')],
       }),
     );
+    this.fn.addToRolePolicy(
+      new iam.PolicyStatement({
+        sid: 'ManageCompanyUsers',
+        actions: [
+          'cognito-idp:ListUsers',
+          'cognito-idp:AdminCreateUser',
+          'cognito-idp:AdminUpdateUserAttributes',
+          'cognito-idp:AdminDisableUser',
+          'cognito-idp:AdminEnableUser',
+          'cognito-idp:AdminDeleteUser',
+        ],
+        resources: [this.userPool.userPoolArn],
+      }),
+    );
 
     this.api = new apigwv2.HttpApi(this, 'Http', {
       apiName: 'urea-back',
@@ -155,7 +169,7 @@ export class UreaBackStack extends cdk.Stack {
       defaultIntegration: new HttpLambdaIntegration('LambdaIntegration', this.fn),
       corsPreflight: {
         allowOrigins: props.frontOrigins,
-        allowMethods: [apigwv2.CorsHttpMethod.GET, apigwv2.CorsHttpMethod.POST, apigwv2.CorsHttpMethod.PUT, apigwv2.CorsHttpMethod.OPTIONS],
+        allowMethods: [apigwv2.CorsHttpMethod.GET, apigwv2.CorsHttpMethod.POST, apigwv2.CorsHttpMethod.PUT, apigwv2.CorsHttpMethod.DELETE, apigwv2.CorsHttpMethod.OPTIONS],
         allowHeaders: ['Authorization', 'Content-Type'],
         maxAge: cdk.Duration.minutes(10),
       },

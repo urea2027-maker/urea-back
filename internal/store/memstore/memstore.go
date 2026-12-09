@@ -113,6 +113,21 @@ func (s *Store) GetFleet(_ context.Context, companyID string) (store.Fleet, erro
 	return f, nil
 }
 
+func (s *Store) ListUserProfiles(_ context.Context, companyID string) ([]model.UserProfile, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, err := s.co(companyID)
+	if err != nil {
+		return nil, err
+	}
+	profiles := make([]model.UserProfile, 0, len(c.users))
+	for _, entry := range c.users {
+		profiles = append(profiles, dec[model.UserProfile](entry.data))
+	}
+	sort.Slice(profiles, func(i, j int) bool { return profiles[i].ID < profiles[j].ID })
+	return profiles, nil
+}
+
 func sortOrders(o []api.ServiceOrder) {
 	sort.Slice(o, func(i, j int) bool {
 		a, _ := store.OrderNumber(o[i].Id)
@@ -129,6 +144,16 @@ func (s *Store) GetDriver(_ context.Context, companyID, id string) (store.Versio
 		return store.Versioned[model.Driver]{}, orNotFound(err)
 	}
 	return get[model.Driver](c.drivers, id)
+}
+
+func (s *Store) GetUser(_ context.Context, companyID, id string) (store.Versioned[model.UserProfile], error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, err := s.co(companyID)
+	if err != nil || !store.ValidID(id) {
+		return store.Versioned[model.UserProfile]{}, orNotFound(err)
+	}
+	return get[model.UserProfile](c.users, id)
 }
 
 func (s *Store) GetTrip(_ context.Context, companyID, id string) (store.Versioned[model.Trip], error) {
@@ -240,6 +265,14 @@ func (s *Store) Commit(_ context.Context, companyID string, w store.Writes) erro
 		todo = append(todo, func() { m[key] = versioned{v: next, data: data} })
 		return nil
 	}
+	stageDelete := func(m map[string]versioned, key string, want int64) error {
+		cur, exists := m[key]
+		if err := check(cur, exists, want); err != nil {
+			return err
+		}
+		todo = append(todo, func() { delete(m, key) })
+		return nil
+	}
 	for _, p := range w.Vehicles {
 		if err := stage(c.vehicles, string(p.Item.Kind)+"/"+p.Item.Plate, p.Item, p.Version); err != nil {
 			return err
@@ -262,6 +295,18 @@ func (s *Store) Commit(_ context.Context, companyID string, w store.Writes) erro
 	}
 	for _, p := range w.Orders {
 		if err := stage(c.orders, p.Item.Id, p.Item, p.Version); err != nil {
+			return err
+		}
+	}
+	for _, d := range w.Deletes {
+		var items map[string]versioned
+		switch d.Kind {
+		case store.DeleteUser:
+			items = c.users
+		case store.DeleteDriver:
+			items = c.drivers
+		}
+		if err := stageDelete(items, d.ID, d.Version); err != nil {
 			return err
 		}
 	}

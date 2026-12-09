@@ -26,7 +26,7 @@ type Factory func(t *testing.T) store.Store
 // FakePhotos is a Photos that never touches the network. A reference looks like fake://<company>/<id>.
 type FakePhotos struct{}
 
-func (FakePhotos) NewUpload(_ context.Context, company string, ct api.UploadRequestContentType, _ int) (api.Upload, error) {
+func (FakePhotos) NewUpload(_ context.Context, company string, ct api.UploadRequestContentType, _ int, _ *api.UploadRequestPurpose) (api.Upload, error) {
 	return api.Upload{UploadUrl: "https://upload.test/x", PhotoRef: "fake://" + company + "/p1", ExpiresAt: time.Now()}, nil
 }
 

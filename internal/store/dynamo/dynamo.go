@@ -243,6 +243,37 @@ func (st *Store) GetDriver(ctx context.Context, company, id string) (store.Versi
 	return get[model.Driver](ctx, st, company, skDriver(id))
 }
 
+func (st *Store) ListUserProfiles(ctx context.Context, company string) ([]model.UserProfile, error) {
+	if err := st.checkCompany(company); err != nil {
+		return nil, err
+	}
+	items, err := st.query(ctx, dynamodb.QueryInput{
+		KeyConditionExpression:    aws.String("#pk = :pk AND begins_with(#sk, :prefix)"),
+		ExpressionAttributeNames:  map[string]string{"#pk": attrPK, "#sk": attrSK},
+		ExpressionAttributeValues: attrs{":pk": s(pkOf(company)), ":prefix": s("F#U#")},
+	}, 0)
+	if err != nil {
+		return nil, err
+	}
+	profiles := make([]model.UserProfile, 0, len(items))
+	for _, item := range items {
+		profile, _, err := unmarshal[model.UserProfile](item)
+		if err != nil {
+			return nil, err
+		}
+		profiles = append(profiles, profile)
+	}
+	sort.Slice(profiles, func(i, j int) bool { return profiles[i].ID < profiles[j].ID })
+	return profiles, nil
+}
+
+func (st *Store) GetUser(ctx context.Context, company, id string) (store.Versioned[model.UserProfile], error) {
+	if !store.ValidID(id) {
+		return store.Versioned[model.UserProfile]{}, orInvalid(st.checkCompany(company))
+	}
+	return get[model.UserProfile](ctx, st, company, skUser(id))
+}
+
 func (st *Store) GetTrip(ctx context.Context, company, id string) (store.Versioned[model.Trip], error) {
 	if !store.ValidID(id) {
 		return store.Versioned[model.Trip]{}, orInvalid(st.checkCompany(company))
@@ -315,6 +346,7 @@ type write struct {
 	lsi    string // sort key of the local index, only for orders
 	body   string
 	expect int64
+	remove bool
 }
 
 func (st *Store) Commit(ctx context.Context, company string, w store.Writes) error {
@@ -346,6 +378,13 @@ func (st *Store) Commit(ctx context.Context, company string, w store.Writes) err
 	if p := w.OrderSeq; p != nil {
 		ws = append(ws, write{sk: skSeq, body: body(p.Item), expect: p.Version})
 	}
+	for _, d := range w.Deletes {
+		sk := skUser(d.ID)
+		if d.Kind == store.DeleteDriver {
+			sk = skDriver(d.ID)
+		}
+		ws = append(ws, write{sk: sk, expect: d.Version, remove: true})
+	}
 
 	items := make([]types.TransactWriteItem, 0, len(ws))
 	for _, x := range ws {
@@ -357,6 +396,14 @@ func (st *Store) Commit(ctx context.Context, company string, w store.Writes) err
 
 func (st *Store) op(company string, x write) types.TransactWriteItem {
 	key := attrs{attrPK: s(pkOf(company)), attrSK: s(x.sk)}
+	if x.remove {
+		return types.TransactWriteItem{Delete: &types.Delete{
+			TableName: aws.String(st.table), Key: key,
+			ConditionExpression:       aws.String("#v = :expected"),
+			ExpressionAttributeNames:  map[string]string{"#v": attrV},
+			ExpressionAttributeValues: attrs{":expected": n(x.expect)},
+		}}
+	}
 	names := map[string]string{"#pk": attrPK, "#v": attrV, "#d": attrD}
 	if x.expect == store.AnyVersion {
 		set := "SET #d = :d, #v = if_not_exists(#v, :zero) + :one"

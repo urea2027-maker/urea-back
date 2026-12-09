@@ -137,17 +137,21 @@ describe('api', () => {
     });
   });
 
-  test('the function role is least privilege: no wildcard actions, no scan, no delete, no list', () => {
+  test('the function role is least privilege: only scoped data, photo and user-pool actions', () => {
     const policies = Object.values(t.findResources('AWS::IAM::Policy')) as any[];
     const statements = policies.flatMap((p) => p.Properties.PolicyDocument.Statement);
     const actions: string[] = statements.flatMap((s: any) => (Array.isArray(s.Action) ? s.Action : [s.Action]));
     expect(actions.length).toBeGreaterThan(0);
     for (const a of actions) {
       expect(a).not.toMatch(/\*/);
-      expect(a).not.toMatch(/Scan|Delete|List|CreateTable|UpdateTable/);
     }
     expect(actions.sort()).toEqual(
-      ['dynamodb:BatchWriteItem', 'dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:Query', 'dynamodb:TransactWriteItems', 'dynamodb:UpdateItem', 's3:GetObject', 's3:PutObject'].sort(),
+      [
+        'cognito-idp:AdminCreateUser', 'cognito-idp:AdminDeleteUser', 'cognito-idp:AdminDisableUser',
+        'cognito-idp:AdminEnableUser', 'cognito-idp:AdminUpdateUserAttributes', 'cognito-idp:ListUsers',
+        'dynamodb:BatchWriteItem', 'dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:Query',
+        'dynamodb:TransactWriteItems', 'dynamodb:UpdateItem', 's3:GetObject', 's3:PutObject',
+      ].sort(),
     );
     for (const s of statements) {
       expect(JSON.stringify(s.Resource)).not.toBe('"*"');
@@ -165,8 +169,14 @@ describe('api', () => {
         AllowHeaders: ['Authorization', 'Content-Type'],
       }),
     });
+
     const api = Object.values(t.findResources('AWS::ApiGatewayV2::Api'))[0] as any;
     expect(JSON.stringify(api.Properties.CorsConfiguration)).not.toContain('"*"');
+  });
+
+  test('CORS allows the user deletion endpoint', () => {
+    const api = Object.values(t.findResources('AWS::ApiGatewayV2::Api'))[0] as any;
+    expect(api.Properties.CorsConfiguration.AllowMethods).toContain('DELETE');
   });
 
   test('the whole API is throttled, and the login more strictly', () => {

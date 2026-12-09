@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/urea2027-maker/urea-back/internal/api"
+	"github.com/urea2027-maker/urea-back/internal/auth"
 	"github.com/urea2027-maker/urea-back/internal/model"
 	"github.com/urea2027-maker/urea-back/internal/store"
 )
@@ -35,7 +36,7 @@ func fail(kind error, format string, args ...any) error {
 // Photos is where pictures live (S3 in production). Orders store an opaque reference; the displayable
 // URL is created on every read, so a link in an old response expires.
 type Photos interface {
-	NewUpload(ctx context.Context, companyID string, contentType api.UploadRequestContentType, sizeBytes int) (api.Upload, error)
+	NewUpload(ctx context.Context, companyID string, contentType api.UploadRequestContentType, sizeBytes int, purpose *api.UploadRequestPurpose) (api.Upload, error)
 	// Validate fails unless ref was created for this company.
 	Validate(companyID, ref string) error
 	// URL turns a reference into a short-lived URL the client can display.
@@ -47,24 +48,35 @@ type Notifier interface {
 	OrderReleased(ctx context.Context, companyID string, order api.ServiceOrder) error
 }
 
+type UserDirectory interface {
+	List(ctx context.Context, companyID string) ([]auth.ManagedUser, error)
+	Create(ctx context.Context, companyID, firstName, lastName, email string, role api.Role) (auth.ManagedUser, error)
+	Update(ctx context.Context, companyID, userID, firstName, lastName, email string, role api.Role) (auth.ManagedUser, error)
+	Disable(ctx context.Context, companyID, userID string) error
+	Enable(ctx context.Context, companyID, userID string) error
+	Delete(ctx context.Context, companyID, userID string) error
+}
+
 type Config struct {
-	Store    store.Store
-	Photos   Photos
-	Notifier Notifier
-	Log      *slog.Logger
-	Now      func() time.Time // defaults to the UTC clock, in milliseconds
+	Store         store.Store
+	Photos        Photos
+	Notifier      Notifier
+	UserDirectory UserDirectory
+	Log           *slog.Logger
+	Now           func() time.Time // defaults to the UTC clock, in milliseconds
 }
 
 type Service struct {
 	store    store.Store
 	photos   Photos
 	notifier Notifier
+	users    UserDirectory
 	log      *slog.Logger
 	now      func() time.Time
 }
 
 func New(c Config) *Service {
-	s := &Service{store: c.Store, photos: c.Photos, notifier: c.Notifier, log: c.Log, now: c.Now}
+	s := &Service{store: c.Store, photos: c.Photos, notifier: c.Notifier, users: c.UserDirectory, log: c.Log, now: c.Now}
 	if s.log == nil {
 		s.log = slog.Default()
 	}

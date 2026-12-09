@@ -6,6 +6,7 @@ package auth
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/urea2027-maker/urea-back/internal/api"
 )
@@ -22,7 +23,9 @@ var (
 	// ErrInvalidChallenge: the temporary Cognito session expired or cannot complete the challenge.
 	ErrInvalidChallenge = errors.New("auth: invalid or expired password challenge")
 	// ErrInvalidPassword: the new password does not satisfy the user pool policy.
-	ErrInvalidPassword = errors.New("auth: new password does not satisfy policy")
+	ErrInvalidPassword     = errors.New("auth: new password does not satisfy policy")
+	ErrUserExists          = errors.New("auth: a user with this email already exists")
+	ErrManagedUserNotFound = errors.New("auth: managed user not found")
 )
 
 // Claims is who is calling. It only ever comes from a verified token.
@@ -58,6 +61,18 @@ type LoginResult struct {
 type PasswordChallenge struct {
 	Username string
 	Session  string
+}
+
+type ManagedUser struct {
+	ID        string
+	Username  string
+	CompanyID string
+	FirstName string
+	LastName  string
+	Email     string
+	Role      api.Role
+	CreatedAt time.Time
+	Enabled   bool
 }
 
 // ValidRole reports whether r is one of the roles of the contract.

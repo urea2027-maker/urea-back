@@ -232,5 +232,9 @@ func (s *Service) ReleaseServiceOrder(ctx context.Context, c auth.Claims, orderI
 
 // CreateUpload hands out a signed URL to upload one photo.
 func (s *Service) CreateUpload(ctx context.Context, c auth.Claims, in api.UploadRequest) (api.Upload, error) {
-	return s.photos.NewUpload(ctx, c.CompanyID, in.ContentType, in.SizeBytes)
+	if in.Purpose != nil && *in.Purpose == api.UploadRequestPurposeAvatar &&
+		(in.SizeBytes > 5<<20 || (in.ContentType != api.UploadRequestContentTypeImagejpeg && in.ContentType != api.UploadRequestContentTypeImagepng)) {
+		return api.Upload{}, fail(ErrInvalid, "avatar photos must be JPEG or PNG up to 5 MiB")
+	}
+	return s.photos.NewUpload(ctx, c.CompanyID, in.ContentType, in.SizeBytes, in.Purpose)
 }

@@ -53,17 +53,23 @@ func run(log *slog.Logger) (err error) {
 	if err != nil {
 		return err
 	}
+	idp := cognitoidentityprovider.NewFromConfig(cfg)
+	poolID := need("COGNITO_USER_POOL_ID")
 	a, err := cognito.New(cognito.Config{
-		Region: cfg.Region, UserPoolID: need("COGNITO_USER_POOL_ID"), ClientID: need("COGNITO_CLIENT_ID"),
-		Client: cognitoidentityprovider.NewFromConfig(cfg), Log: log,
+		Region: cfg.Region, UserPoolID: poolID, ClientID: need("COGNITO_CLIENT_ID"), Client: idp, Log: log,
 	})
 	if err != nil {
 		return err
 	}
+	userDirectory, err := cognito.NewUserDirectory(poolID, idp)
+	if err != nil {
+		return err
+	}
 	svc := service.New(service.Config{
-		Store:  dynamo.New(dynamodb.NewFromConfig(cfg), need("TABLE_NAME")),
-		Photos: s3photos.New(need("PHOTOS_BUCKET"), s3.NewFromConfig(cfg)),
-		Log:    log,
+		Store:         dynamo.New(dynamodb.NewFromConfig(cfg), need("TABLE_NAME")),
+		Photos:        s3photos.New(need("PHOTOS_BUCKET"), s3.NewFromConfig(cfg)),
+		UserDirectory: userDirectory,
+		Log:           log,
 	})
 	h, err := httpapi.New(httpapi.Deps{Svc: svc, Auth: a, Log: log}) // CORS is answered by the HTTP API
 	if err != nil {

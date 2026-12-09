@@ -26,7 +26,7 @@ func newPhotos() *Photos {
 
 func TestNewUploadSignsTypeAndSize(t *testing.T) {
 	p := newPhotos()
-	up, err := p.NewUpload(context.Background(), "white-martins", api.UploadRequestContentTypeImagejpeg, 12345)
+	up, err := p.NewUpload(context.Background(), "white-martins", api.UploadRequestContentTypeImagejpeg, 12345, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,12 +61,26 @@ func TestNewUploadSignsTypeAndSize(t *testing.T) {
 func TestNewUploadRejects(t *testing.T) {
 	p := newPhotos()
 	ctx := context.Background()
-	if _, err := p.NewUpload(ctx, "c", "application/pdf", 10); err == nil {
+	if _, err := p.NewUpload(ctx, "c", "application/pdf", 10, nil); err == nil {
 		t.Error("pdf accepted")
 	}
 	for _, size := range []int{0, -1, MaxBytes + 1} {
-		if _, err := p.NewUpload(ctx, "c", api.UploadRequestContentTypeImagepng, size); err == nil {
+		if _, err := p.NewUpload(ctx, "c", api.UploadRequestContentTypeImagepng, size, nil); err == nil {
 			t.Errorf("size %d accepted", size)
+		}
+	}
+	avatar := api.UploadRequestPurposeAvatar
+	for _, test := range []struct {
+		contentType api.UploadRequestContentType
+		size        int
+	}{
+		{api.UploadRequestContentTypeImagejpeg, 5 << 20},
+		{api.UploadRequestContentTypeImagewebp, 100},
+		{api.UploadRequestContentTypeImagepng, (5 << 20) + 1},
+	} {
+		_, err := p.NewUpload(ctx, "c", test.contentType, test.size, &avatar)
+		if (test.contentType == api.UploadRequestContentTypeImagejpeg && test.size == 5<<20) != (err == nil) {
+			t.Errorf("avatar upload %q / %d bytes returned %v", test.contentType, test.size, err)
 		}
 	}
 }

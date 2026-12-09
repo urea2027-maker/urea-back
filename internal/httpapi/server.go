@@ -237,6 +237,53 @@ func (s *server) SendTelemetry(ctx context.Context, req api.SendTelemetryRequest
 	return api.SendTelemetry204Response{}, nil
 }
 
+func (s *server) ListAdminUsers(ctx context.Context, _ api.ListAdminUsersRequestObject) (api.ListAdminUsersResponseObject, error) {
+	c, err := claims(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out, err := s.svc.ListAdminUsers(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	return api.ListAdminUsers200JSONResponse(out), nil
+}
+
+func (s *server) CreateAdminUser(ctx context.Context, req api.CreateAdminUserRequestObject) (api.CreateAdminUserResponseObject, error) {
+	c, err := claims(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out, err := s.svc.CreateAdminUser(ctx, c, *req.Body)
+	if err != nil {
+		return nil, err
+	}
+	return api.CreateAdminUser201JSONResponse(out), nil
+}
+
+func (s *server) UpdateAdminUser(ctx context.Context, req api.UpdateAdminUserRequestObject) (api.UpdateAdminUserResponseObject, error) {
+	c, err := claims(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out, err := s.svc.UpdateAdminUser(ctx, c, req.UserId, *req.Body)
+	if err != nil {
+		return nil, err
+	}
+	return api.UpdateAdminUser200JSONResponse(out), nil
+}
+
+func (s *server) DeleteAdminUser(ctx context.Context, req api.DeleteAdminUserRequestObject) (api.DeleteAdminUserResponseObject, error) {
+	c, err := claims(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.svc.DeleteAdminUser(ctx, c, req.UserId); err != nil {
+		return nil, err
+	}
+	return api.DeleteAdminUser204Response{}, nil
+}
+
 func (s *server) CreateUpload(ctx context.Context, req api.CreateUploadRequestObject) (api.CreateUploadResponseObject, error) {
 	c, err := claims(ctx)
 	if err != nil {

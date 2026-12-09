@@ -44,7 +44,7 @@ func New(baseURL string) *Photos {
 	return &Photos{baseURL: strings.TrimRight(baseURL, "/"), files: map[string]file{}}
 }
 
-func (p *Photos) NewUpload(_ context.Context, companyID string, _ api.UploadRequestContentType, _ int) (api.Upload, error) {
+func (p *Photos) NewUpload(_ context.Context, companyID string, _ api.UploadRequestContentType, _ int, _ *api.UploadRequestPurpose) (api.Upload, error) {
 	path := companyID + "/" + uuid.NewString()
 	return api.Upload{
 		UploadUrl: p.baseURL + Prefix + path, PhotoRef: "dev://" + path, ExpiresAt: time.Now().Add(5 * time.Minute),

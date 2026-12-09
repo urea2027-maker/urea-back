@@ -38,6 +38,9 @@ var extensions = map[api.UploadRequestContentType]string{
 // MaxBytes is the largest photo accepted (the contract says 10 MB).
 const MaxBytes = 10 << 20
 
+// MaxAvatarBytes is the avatar-specific upload cap.
+const MaxAvatarBytes = 5 << 20
+
 var keyPattern = regexp.MustCompile(`^([a-z0-9-]{1,40})/[0-9]{6}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(jpg|png|webp|heic)$`)
 
 type Photos struct {
@@ -53,10 +56,21 @@ func New(bucket string, client *s3.Client) *Photos {
 	return &Photos{bucket: bucket, presign: s3.NewPresignClient(client), now: time.Now, newID: uuid.NewString}
 }
 
-func (p *Photos) NewUpload(ctx context.Context, companyID string, ct api.UploadRequestContentType, size int) (api.Upload, error) {
+func (p *Photos) NewUpload(ctx context.Context, companyID string, ct api.UploadRequestContentType, size int, purpose *api.UploadRequestPurpose) (api.Upload, error) {
 	ext, ok := extensions[ct]
 	if !ok || size < 1 || size > MaxBytes {
 		return api.Upload{}, errors.New("s3photos: unsupported content type or size")
+	}
+	if purpose != nil {
+		switch *purpose {
+		case api.UploadRequestPurposeAvatar:
+			if (ct != api.UploadRequestContentTypeImagejpeg && ct != api.UploadRequestContentTypeImagepng) || size > MaxAvatarBytes {
+				return api.Upload{}, errors.New("s3photos: avatars must be JPEG or PNG up to 5 MiB")
+			}
+		case api.UploadRequestPurposeOrder:
+		default:
+			return api.Upload{}, errors.New("s3photos: unsupported upload purpose")
+		}
 	}
 	now := p.now().UTC()
 	key := fmt.Sprintf("%s/%s/%s.%s", companyID, now.Format("200601"), p.newID(), ext)

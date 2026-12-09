@@ -37,6 +37,7 @@ type harness struct {
 	auth    *devauth.Auth
 	tokens  map[api.Role]string
 	company string
+	store   store.Store
 	logs    *bytes.Buffer
 }
 
@@ -52,7 +53,7 @@ func newHarness(t *testing.T, wrap func(store.Store) store.Store, cors ...string
 	logs := &bytes.Buffer{}
 	log := slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	a := devauth.New(devauth.DemoUsers())
-	svc := service.New(service.Config{Store: st, Photos: servicetest.FakePhotos{}, Log: log})
+	svc := service.New(service.Config{Store: st, Photos: servicetest.FakePhotos{}, UserDirectory: a, Log: log})
 	h, err := httpapi.New(httpapi.Deps{Svc: svc, Auth: a, Log: log, CORSOrigins: cors})
 	if err != nil {
 		t.Fatal(err)
@@ -66,7 +67,7 @@ func newHarness(t *testing.T, wrap func(store.Store) store.Store, cors ...string
 	if err != nil {
 		t.Fatal(err)
 	}
-	hs := &harness{t: t, h: h, spec: spec, router: router, auth: a, tokens: map[api.Role]string{}, company: seeddata.DemoCompany, logs: logs}
+	hs := &harness{t: t, h: h, spec: spec, router: router, auth: a, tokens: map[api.Role]string{}, company: seeddata.DemoCompany, store: st, logs: logs}
 	for _, u := range devauth.DemoUsers() {
 		result, err := a.Login(context.Background(), u.Claims.Email, devauth.DemoPassword)
 		if err != nil {
@@ -190,8 +191,106 @@ func (h *harness) operations() []operation {
 
 func TestTheContractHasAllTheOperations(t *testing.T) {
 	h := newHarness(t, nil)
-	if n := len(h.operations()); n != 15 {
+	if n := len(h.operations()); n != 19 {
 		t.Fatalf("the contract has %d operations; if you added one, give it x-roles and update this number", n)
+	}
+}
+
+func TestAdminUserManagementIsCompanyScopedAndPreservesHistory(t *testing.T) {
+	h := newHarness(t, nil)
+	for _, role := range []api.Role{api.RoleDriver, api.RoleMaintenance} {
+		if r := h.as(role, http.MethodGet, "/admin/users", nil); r.status != http.StatusForbidden {
+			t.Fatalf("%s listed users: %d", role, r.status)
+		}
+	}
+	if r := h.as(api.RoleAdmin, http.MethodDelete, "/admin/users/demo-user", nil); r.status != http.StatusUnprocessableEntity {
+		t.Fatalf("self deletion status %d", r.status)
+	}
+	demoteLastAdmin := map[string]any{
+		"firstName": "Demo", "lastName": "Urea", "email": "demo@urea.com",
+		"phone": "5511999990000", "role": "maintenance",
+	}
+	if r := h.as(api.RoleAdmin, http.MethodPut, "/admin/users/demo-user", demoteLastAdmin); r.status != http.StatusConflict {
+		t.Fatalf("last admin demotion status %d: %s", r.status, r.body)
+	}
+
+	input := map[string]any{
+		"firstName": "Edward", "lastName": "Vega", "email": "edward.new@example.com",
+		"phone": "573134300215", "role": "driver",
+	}
+	createdReply := h.as(api.RoleAdmin, http.MethodPost, "/admin/users", input)
+	if createdReply.status != http.StatusCreated {
+		t.Fatalf("create user status %d: %s", createdReply.status, createdReply.body)
+	}
+	var created api.AdminUser
+	createdReply.json(t, &created)
+	if created.Id == "" || created.FirstName != "Edward" || created.LastName != "Vega" || created.Role != api.RoleDriver {
+		t.Fatalf("created user %+v", created)
+	}
+	login, err := h.auth.Login(context.Background(), string(created.Email), devauth.DemoPassword)
+	if err != nil || login.Session == nil {
+		t.Fatalf("new local user could not sign in: %+v, %v", login, err)
+	}
+	newUserToken := login.Session.Token
+	profile, err := h.store.GetUser(context.Background(), h.company, created.Id)
+	if err != nil || profile.Item.Phone != "573134300215" || profile.Item.Role != api.RoleDriver {
+		t.Fatalf("stored profile %+v, error %v", profile, err)
+	}
+	changedEmail := map[string]any{
+		"firstName": "Edward", "lastName": "Vega", "email": "new-edward@example.com",
+		"phone": "573134300215", "role": "driver",
+	}
+	if r := h.as(api.RoleAdmin, http.MethodPut, "/admin/users/"+created.Id, changedEmail); r.status != http.StatusUnprocessableEntity {
+		t.Fatalf("unverified email change status %d: %s", r.status, r.body)
+	}
+
+	order := api.ServiceOrder{
+		Id: "OS-6000", DriverId: created.Id, Unit: api.ServiceUnitTractor, Problem: api.ProblemTypeMechanical,
+		ReportedAt: time.Now().UTC(), ReportedBy: "Edward Vega", Status: api.ServiceOrderStatusPending,
+	}
+	if err := h.store.Commit(context.Background(), h.company, store.Writes{Orders: []store.Put[api.ServiceOrder]{{Item: order}}}); err != nil {
+		t.Fatal(err)
+	}
+	if r := h.as(api.RoleAdmin, http.MethodDelete, "/admin/users/"+created.Id, nil); r.status != http.StatusConflict {
+		t.Fatalf("active driver deletion status %d: %s", r.status, r.body)
+	}
+	storedOrder, err := h.store.GetOrder(context.Background(), h.company, order.Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	storedOrder.Item.Status = api.ServiceOrderStatusReleased
+	if err := h.store.Commit(context.Background(), h.company, store.Writes{
+		Orders: []store.Put[api.ServiceOrder]{{Item: storedOrder.Item, Version: storedOrder.Version}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	input["role"] = "maintenance"
+	if r := h.as(api.RoleAdmin, http.MethodPut, "/admin/users/"+created.Id, input); r.status != http.StatusOK {
+		t.Fatalf("update user status %d: %s", r.status, r.body)
+	}
+	if r := h.as(api.RoleAdmin, http.MethodDelete, "/admin/users/"+created.Id, nil); r.status != http.StatusNoContent {
+		t.Fatalf("delete user status %d: %s", r.status, r.body)
+	}
+	if _, err := h.store.GetUser(context.Background(), h.company, created.Id); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("deleted profile remains: %v", err)
+	}
+	fleet, err := h.store.GetFleet(context.Background(), h.company)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fleet.Orders) == 0 || fleet.Orders[len(fleet.Orders)-1].Id != "OS-6000" {
+		t.Fatalf("historical service order was removed: %+v", fleet.Orders)
+	}
+	var listed api.AdminUserList
+	h.as(api.RoleAdmin, http.MethodGet, "/admin/users", nil).json(t, &listed)
+	for _, user := range listed.Users {
+		if user.Id == created.Id {
+			t.Fatal("deleted user remains in list")
+		}
+	}
+	if _, err := h.auth.Verify(context.Background(), newUserToken); !errors.Is(err, auth.ErrInvalidToken) {
+		t.Fatalf("deleted local user token remains valid: %v", err)
 	}
 }
 
@@ -439,6 +538,21 @@ func TestPhotos(t *testing.T) {
 		if r := h.as(api.RoleDriver, "POST", "/uploads", body); r.status != 422 {
 			t.Errorf("%s: %d", name, r.status)
 		}
+	}
+	validAvatar := map[string]any{"contentType": "image/jpeg", "sizeBytes": 5 << 20, "purpose": "avatar"}
+	if r := h.as(api.RoleAdmin, "POST", "/uploads", validAvatar); r.status != 201 {
+		t.Fatalf("valid avatar upload: %d %s", r.status, r.body)
+	}
+	for _, body := range []map[string]any{
+		{"contentType": "image/webp", "sizeBytes": 100, "purpose": "avatar"},
+		{"contentType": "image/png", "sizeBytes": (5 << 20) + 1, "purpose": "avatar"},
+	} {
+		if r := h.as(api.RoleAdmin, "POST", "/uploads", body); r.status != 422 {
+			t.Fatalf("invalid avatar upload accepted: %d %s", r.status, r.body)
+		}
+	}
+	if r := h.as(api.RoleDriver, "POST", "/uploads", map[string]any{"contentType": "image/webp", "sizeBytes": 6 << 20}); r.status != 201 {
+		t.Fatalf("existing order photo limit changed: %d %s", r.status, r.body)
 	}
 }
 

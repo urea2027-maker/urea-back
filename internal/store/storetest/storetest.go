@@ -101,12 +101,52 @@ func Run(t *testing.T, newStore Factory) {
 		if len(fleet.Users) != 1 || fleet.Users[0] != profile {
 			t.Fatalf("got profiles %+v", fleet.Users)
 		}
+		listed, err := s.ListUserProfiles(ctx, co)
+		must(t, err)
+		if len(listed) != 1 || listed[0] != profile {
+			t.Fatalf("listed profiles %+v", listed)
+		}
 		profile.Phone = "5511999999999"
 		must(t, s.Commit(ctx, co, store.Writes{Users: []store.Put[model.UserProfile]{{Item: profile, Version: 1}}}))
 		fleet, err = s.GetFleet(ctx, co)
 		must(t, err)
 		if fleet.Users[0].Phone != "5511999999999" {
 			t.Fatalf("phone not updated: %+v", fleet.Users[0])
+		}
+		gotUser, err := s.GetUser(ctx, co, profile.ID)
+		must(t, err)
+		if gotUser.Item != profile || gotUser.Version != 2 {
+			t.Fatalf("GetUser got %+v", gotUser)
+		}
+	})
+
+	t.Run("versioned user and driver deletes preserve other company data", func(t *testing.T) {
+		s, co := newStore(t), newCompany()
+		profile := model.UserProfile{ID: "d1", Name: "Driver d1", Email: "d1@example.com", Role: api.RoleDriver, Phone: "5511999990000"}
+		must(t, s.Commit(ctx, co, store.Writes{
+			Drivers: []store.Put[model.Driver]{{Item: driver("d1")}},
+			Users:   []store.Put[model.UserProfile]{{Item: profile}},
+		}))
+		if _, err := s.GetUser(ctx, co, "d1"); err != nil {
+			t.Fatal(err)
+		}
+		must(t, s.Commit(ctx, co, store.Writes{Deletes: []store.Delete{
+			{Kind: store.DeleteUser, ID: "d1", Version: 1},
+			{Kind: store.DeleteDriver, ID: "d1", Version: 1},
+		}}))
+		wantErr(t, func() error { _, err := s.GetUser(ctx, co, "d1"); return err }(), store.ErrNotFound)
+		wantErr(t, func() error { _, err := s.GetDriver(ctx, co, "d1"); return err }(), store.ErrNotFound)
+		profiles, err := s.ListUserProfiles(ctx, co)
+		must(t, err)
+		if len(profiles) != 0 {
+			t.Fatalf("deleted profile remains in user list: %+v", profiles)
+		}
+		wantErr(t, func() error {
+			return s.Commit(ctx, co, store.Writes{Deletes: []store.Delete{{Kind: store.DeleteUser, ID: "d1", Version: 1}}})
+		}(), store.ErrConflict)
+		other, err := s.GetUser(ctx, co+"-other", "d1")
+		if err != store.ErrNotFound || other.Version != 0 {
+			t.Fatalf("other company got %+v, %v", other, err)
 		}
 	})
 
