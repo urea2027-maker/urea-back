@@ -62,14 +62,23 @@ type Delete struct {
 	Version int64
 }
 
+// FleetUnitMutation stores, updates or deletes a unit and its plate reservations atomically.
+type FleetUnitMutation struct {
+	Item     model.FleetUnit
+	Version  int64
+	Previous *model.FleetUnit
+	Delete   bool
+}
+
 // Writes is what one Commit applies atomically.
 type Writes struct {
-	Vehicles []Put[model.Vehicle]
-	Drivers  []Put[model.Driver]
-	Users    []Put[model.UserProfile]
-	Trips    []Put[model.Trip]
-	Orders   []Put[api.ServiceOrder]
-	Deletes  []Delete
+	Vehicles   []Put[model.Vehicle]
+	FleetUnits []FleetUnitMutation
+	Drivers    []Put[model.Driver]
+	Users      []Put[model.UserProfile]
+	Trips      []Put[model.Trip]
+	Orders     []Put[api.ServiceOrder]
+	Deletes    []Delete
 	// OrderSeq is the last order number handed out; it moves in the same Commit as the new order.
 	OrderSeq *Put[int]
 }
@@ -85,6 +94,8 @@ type Fleet struct {
 
 type Store interface {
 	GetFleet(ctx context.Context, companyID string) (Fleet, error)
+	ListFleetUnits(ctx context.Context, companyID string) ([]Versioned[model.FleetUnit], error)
+	GetFleetUnit(ctx context.Context, companyID, unitID string) (Versioned[model.FleetUnit], error)
 	ListUserProfiles(ctx context.Context, companyID string) ([]model.UserProfile, error)
 	GetDriver(ctx context.Context, companyID, driverID string) (Versioned[model.Driver], error)
 	GetUser(ctx context.Context, companyID, userID string) (Versioned[model.UserProfile], error)
@@ -153,6 +164,7 @@ func validPhone(phone string) bool {
 // item twice, an empty or oversized batch, and an order whose id is not OS-<n>.
 func (w Writes) Validate() error {
 	seen := map[string]bool{}
+	fleetPlates := map[string]string{}
 	add := func(kind, id string) error {
 		k := kind + "/" + id
 		if seen[k] {
@@ -170,6 +182,51 @@ func (w Writes) Validate() error {
 			return err
 		}
 		count++
+	}
+	for _, m := range w.FleetUnits {
+		if !ValidID(m.Item.ID) || !platePattern.MatchString(m.Item.TractorPlate) ||
+			!platePattern.MatchString(m.Item.TrailerPlate) || m.Item.TractorPlate == m.Item.TrailerPlate ||
+			strings.TrimSpace(m.Item.Model) == "" || len([]rune(m.Item.Model)) > 100 {
+			return fmt.Errorf("%w: fleet unit", ErrInvalid)
+		}
+		if err := add("fleet-unit", m.Item.ID); err != nil {
+			return err
+		}
+		for _, plate := range []string{m.Item.TractorPlate, m.Item.TrailerPlate} {
+			if owner, exists := fleetPlates[plate]; exists && owner != m.Item.ID {
+				return fmt.Errorf("%w: duplicate fleet unit plate", ErrInvalid)
+			}
+			fleetPlates[plate] = m.Item.ID
+		}
+		if m.Delete {
+			if m.Version < 1 || m.Previous != nil {
+				return fmt.Errorf("%w: fleet unit delete", ErrInvalid)
+			}
+		} else if m.Version == 0 {
+			if m.Previous != nil {
+				return fmt.Errorf("%w: fleet unit create", ErrInvalid)
+			}
+		} else if m.Version < 1 || m.Previous == nil || m.Previous.ID != m.Item.ID {
+			return fmt.Errorf("%w: fleet unit update", ErrInvalid)
+		}
+		unitWrites := 1 // the fleet unit record
+		if m.Delete || m.Previous == nil {
+			unitWrites += 2 // delete or create both plate reservations
+		} else {
+			previousPlates := map[string]bool{m.Previous.TractorPlate: true, m.Previous.TrailerPlate: true}
+			nextPlates := map[string]bool{m.Item.TractorPlate: true, m.Item.TrailerPlate: true}
+			for plate := range previousPlates {
+				if !nextPlates[plate] {
+					unitWrites++
+				}
+			}
+			for plate := range nextPlates {
+				if !previousPlates[plate] {
+					unitWrites++
+				}
+			}
+		}
+		count += unitWrites
 	}
 	for _, p := range w.Drivers {
 		if !ValidID(p.Item.ID) {

@@ -121,6 +121,93 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Blocked' }
 
+  /admin/fleet-units:
+    get:
+      tags: [Fleet]
+      operationId: listAdminFleetUnits
+      summary: List registered tractor and trailer units for the administrator's company
+      x-roles: [admin]
+      responses:
+        default: { $ref: '#/components/responses/ServerError' }
+        '200':
+          description: Registered fleet units
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FleetUnitList'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Fleet]
+      operationId: createAdminFleetUnit
+      summary: Register a tractor and trailer unit
+      x-roles: [admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SaveFleetUnit'
+      responses:
+        default: { $ref: '#/components/responses/ServerError' }
+        '201':
+          description: Registered fleet unit
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FleetUnit'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Blocked' }
+        '422': { $ref: '#/components/responses/Invalid' }
+
+  /admin/fleet-units/{unitId}:
+    parameters:
+      - name: unitId
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 64
+          pattern: '^[A-Za-z0-9._-]+$'
+    put:
+      tags: [Fleet]
+      operationId: updateAdminFleetUnit
+      summary: Update a registered tractor and trailer unit
+      x-roles: [admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SaveFleetUnit'
+      responses:
+        default: { $ref: '#/components/responses/ServerError' }
+        '200':
+          description: Updated fleet unit
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FleetUnit'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Blocked' }
+        '422': { $ref: '#/components/responses/Invalid' }
+    delete:
+      tags: [Fleet]
+      operationId: deleteAdminFleetUnit
+      summary: Delete a registered tractor and trailer unit
+      x-roles: [admin]
+      responses:
+        default: { $ref: '#/components/responses/ServerError' }
+        '204':
+          description: Fleet unit deleted
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
   /auth/login:
     post:
       tags: [Auth]
@@ -1047,6 +1134,53 @@ components:
           type: boolean
           default: false
           description: Set true when an existing avatar must be removed; mutually exclusive with avatarPhotoRef.
+
+    FleetUnit:
+      type: object
+      required: [id, tractorPlate, trailerPlate, model]
+      properties:
+        id:
+          type: string
+          minLength: 1
+          maxLength: 64
+        tractorPlate:
+          type: string
+          pattern: '^[A-Z0-9-]{1,16}$'
+        trailerPlate:
+          type: string
+          pattern: '^[A-Z0-9-]{1,16}$'
+        model:
+          type: string
+          minLength: 1
+          maxLength: 100
+
+    FleetUnitList:
+      type: object
+      required: [units]
+      properties:
+        units:
+          type: array
+          items:
+            $ref: '#/components/schemas/FleetUnit'
+
+    SaveFleetUnit:
+      type: object
+      required: [tractorPlate, trailerPlate, model]
+      properties:
+        tractorPlate:
+          type: string
+          minLength: 1
+          maxLength: 32
+          pattern: '^[ ]*[A-Za-z0-9-]{1,16}[ ]*$'
+        trailerPlate:
+          type: string
+          minLength: 1
+          maxLength: 32
+          pattern: '^[ ]*[A-Za-z0-9-]{1,16}[ ]*$'
+        model:
+          type: string
+          minLength: 1
+          maxLength: 100
 
     Upload:
       type: object

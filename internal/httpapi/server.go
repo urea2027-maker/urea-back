@@ -293,6 +293,53 @@ func (s *server) DeleteAdminUser(ctx context.Context, req api.DeleteAdminUserReq
 	return api.DeleteAdminUser204Response{}, nil
 }
 
+func (s *server) ListAdminFleetUnits(ctx context.Context, _ api.ListAdminFleetUnitsRequestObject) (api.ListAdminFleetUnitsResponseObject, error) {
+	c, err := claims(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out, err := s.svc.ListAdminFleetUnits(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	return api.ListAdminFleetUnits200JSONResponse(out), nil
+}
+
+func (s *server) CreateAdminFleetUnit(ctx context.Context, req api.CreateAdminFleetUnitRequestObject) (api.CreateAdminFleetUnitResponseObject, error) {
+	c, err := claims(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out, err := s.svc.CreateAdminFleetUnit(ctx, c, *req.Body)
+	if err != nil {
+		return nil, err
+	}
+	return api.CreateAdminFleetUnit201JSONResponse(out), nil
+}
+
+func (s *server) UpdateAdminFleetUnit(ctx context.Context, req api.UpdateAdminFleetUnitRequestObject) (api.UpdateAdminFleetUnitResponseObject, error) {
+	c, err := claims(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out, err := s.svc.UpdateAdminFleetUnit(ctx, c, string(req.UnitId), *req.Body)
+	if err != nil {
+		return nil, err
+	}
+	return api.UpdateAdminFleetUnit200JSONResponse(out), nil
+}
+
+func (s *server) DeleteAdminFleetUnit(ctx context.Context, req api.DeleteAdminFleetUnitRequestObject) (api.DeleteAdminFleetUnitResponseObject, error) {
+	c, err := claims(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.svc.DeleteAdminFleetUnit(ctx, c, string(req.UnitId)); err != nil {
+		return nil, err
+	}
+	return api.DeleteAdminFleetUnit204Response{}, nil
+}
+
 func (s *server) CreateUpload(ctx context.Context, req api.CreateUploadRequestObject) (api.CreateUploadResponseObject, error) {
 	c, err := claims(ctx)
 	if err != nil {

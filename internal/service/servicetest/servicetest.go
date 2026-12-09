@@ -144,6 +144,53 @@ func (e *env) readyToGo() {
 func Run(t *testing.T, newStore Factory) {
 	ctx := context.Background()
 
+	t.Run("admin fleet unit CRUD validates and reserves unique plates", func(t *testing.T) {
+		e := setup(t, newStore)
+		created, err := e.svc.CreateAdminFleetUnit(ctx, e.admin, api.SaveFleetUnit{
+			TractorPlate: " t-100 ", TrailerPlate: " r-100 ", Model: " Volvo FH ",
+		})
+		ok(t, err)
+		if created.TractorPlate != "T-100" || created.TrailerPlate != "R-100" || created.Model != "Volvo FH" {
+			t.Fatalf("not normalized: %+v", created)
+		}
+		if _, err := e.svc.CreateAdminFleetUnit(ctx, e.admin, api.SaveFleetUnit{
+			TractorPlate: "R-100", TrailerPlate: "R-200", Model: "Scania",
+		}); !errors.Is(err, service.ErrBlocked) {
+			t.Fatalf("duplicate cross-type plate: %v", err)
+		}
+		if _, err := e.svc.CreateAdminFleetUnit(ctx, e.admin, api.SaveFleetUnit{
+			TractorPlate: "T-200", TrailerPlate: "R-200", Model: " ",
+		}); !errors.Is(err, service.ErrInvalid) {
+			t.Fatalf("empty model: %v", err)
+		}
+		updated, err := e.svc.UpdateAdminFleetUnit(ctx, e.admin, created.Id, api.SaveFleetUnit{
+			TractorPlate: "T-101", TrailerPlate: "R-101", Model: "Volvo FH 540",
+		})
+		ok(t, err)
+		if updated.Model != "Volvo FH 540" {
+			t.Fatalf("not updated: %+v", updated)
+		}
+		list, err := e.svc.ListAdminFleetUnits(ctx, e.admin)
+		ok(t, err)
+		if len(list.Units) != 1 || list.Units[0].Id != created.Id {
+			t.Fatalf("unexpected list: %+v", list)
+		}
+		other := e.admin
+		other.CompanyID += "-other"
+		if err := e.svc.DeleteAdminFleetUnit(ctx, other, created.Id); !errors.Is(err, service.ErrNotFound) {
+			t.Fatalf("cross-company delete: %v", err)
+		}
+		ok(t, e.svc.DeleteAdminFleetUnit(ctx, e.admin, created.Id))
+		if _, err := e.st.GetFleetUnit(ctx, e.company, created.Id); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("unit remains after deletion: %v", err)
+		}
+		if _, err := e.svc.CreateAdminFleetUnit(ctx, e.admin, api.SaveFleetUnit{
+			TractorPlate: "T-101", TrailerPlate: "R-101", Model: "Released plates",
+		}); err != nil {
+			t.Fatalf("deleted plates were not released: %v", err)
+		}
+	})
+
 	t.Run("rule 2: departure needs the inspection and no open order", func(t *testing.T) {
 		e := setup(t, newStore)
 		_, err := e.svc.StartTrip(ctx, e.driver)

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -315,6 +316,65 @@ func Run(t *testing.T, newStore Factory) {
 		if len(f.Vehicles) != 2 || f.Vehicles[0].Kind != model.Tractor || f.Drivers[0].ID != "d1" || f.Drivers[1].ID != "d2" ||
 			len(f.Orders) != 2 || f.Orders[0].Id != "OS-1" || f.Positions["d1"].Point.Lng != 2 {
 			t.Fatalf("got %+v", f)
+		}
+	})
+
+	t.Run("fleet unit records reserve both plates and release them on delete", func(t *testing.T) {
+		s, co := newStore(t), newCompany()
+		unit := model.FleetUnit{ID: "unit-1", TractorPlate: "T-100", TrailerPlate: "R-100", Model: "Volvo FH"}
+		must(t, s.Commit(ctx, co, store.Writes{FleetUnits: []store.FleetUnitMutation{{Item: unit}}}))
+		got, err := s.GetFleetUnit(ctx, co, unit.ID)
+		must(t, err)
+		if got.Item != unit || got.Version != 1 {
+			t.Fatalf("got %+v", got)
+		}
+		other := model.FleetUnit{ID: "unit-2", TractorPlate: "T-200", TrailerPlate: "R-100", Model: "Scania"}
+		wantErr(t, s.Commit(ctx, co, store.Writes{FleetUnits: []store.FleetUnitMutation{{Item: other}}}), store.ErrConflict)
+		unit.Model = "Volvo FH 540"
+		previous := got.Item
+		must(t, s.Commit(ctx, co, store.Writes{FleetUnits: []store.FleetUnitMutation{{Item: unit, Version: got.Version, Previous: &previous}}}))
+		listed, err := s.ListFleetUnits(ctx, co)
+		must(t, err)
+		if len(listed) != 1 || listed[0].Item.Model != unit.Model || listed[0].Version != 2 {
+			t.Fatalf("got %+v", listed)
+		}
+		must(t, s.Commit(ctx, co, store.Writes{FleetUnits: []store.FleetUnitMutation{{Item: unit, Version: 2, Delete: true}}}))
+		must(t, s.Commit(ctx, co, store.Writes{FleetUnits: []store.FleetUnitMutation{{Item: other}}}))
+	})
+
+	t.Run("concurrent fleet unit creates cannot reserve the same plate", func(t *testing.T) {
+		s, co := newStore(t), newCompany()
+		items := []model.FleetUnit{
+			{ID: "unit-a", TractorPlate: "T-301", TrailerPlate: "R-301", Model: "Model A"},
+			{ID: "unit-b", TractorPlate: "T-302", TrailerPlate: "R-301", Model: "Model B"},
+		}
+		start := make(chan struct{})
+		results := make(chan error, len(items))
+		var wg sync.WaitGroup
+		for _, item := range items {
+			wg.Add(1)
+			go func(unit model.FleetUnit) {
+				defer wg.Done()
+				<-start
+				results <- s.Commit(ctx, co, store.Writes{FleetUnits: []store.FleetUnitMutation{{Item: unit}}})
+			}(item)
+		}
+		close(start)
+		wg.Wait()
+		close(results)
+		successes, conflicts := 0, 0
+		for err := range results {
+			switch {
+			case err == nil:
+				successes++
+			case errors.Is(err, store.ErrConflict):
+				conflicts++
+			default:
+				t.Fatalf("unexpected commit error: %v", err)
+			}
+		}
+		if successes != 1 || conflicts != 1 {
+			t.Fatalf("successes=%d conflicts=%d", successes, conflicts)
 		}
 	})
 

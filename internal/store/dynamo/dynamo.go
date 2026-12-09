@@ -3,6 +3,8 @@
 //	pk  = C#<company>                       one partition per company (all its data, tenant isolation)
 //	sk  = F#D#<driver>                      driver
 //	      F#V#T#<plate> / F#V#R#<plate>     tractor / trailer
+//	      F#FU#<id>                         administrative fleet unit
+//	      F#FI#<plate>                      unique fleet-unit plate reservation
 //	      F#O#<number, 10 digits>           service order
 //	      F#P#<driver>                      last position
 //	      T#<driver>                        trip
@@ -98,11 +100,13 @@ func (st *Store) checkCompany(company string) error {
 
 func orderNum(number int) string { return fmt.Sprintf("%010d", number) }
 
-func skDriver(id string) string { return "F#D#" + id }
-func skUser(id string) string   { return "F#U#" + id }
-func skTrip(id string) string   { return "T#" + id }
-func skPos(id string) string    { return "F#P#" + id }
-func skOrder(num int) string    { return "F#O#" + orderNum(num) }
+func skDriver(id string) string            { return "F#D#" + id }
+func skUser(id string) string              { return "F#U#" + id }
+func skFleetUnit(id string) string         { return "F#FU#" + id }
+func skFleetUnitPlate(plate string) string { return "F#FI#" + plate }
+func skTrip(id string) string              { return "T#" + id }
+func skPos(id string) string               { return "F#P#" + id }
+func skOrder(num int) string               { return "F#O#" + orderNum(num) }
 func skVehicle(v model.Vehicle) string {
 	if v.Kind == model.Tractor {
 		return "F#V#T#" + v.Plate
@@ -184,6 +188,7 @@ func (st *Store) GetFleet(ctx context.Context, company string) (store.Fleet, err
 	if err := st.checkCompany(company); err != nil {
 		return store.Fleet{}, err
 	}
+
 	items, err := st.query(ctx, dynamodb.QueryInput{
 		KeyConditionExpression:    aws.String("#pk = :pk AND begins_with(#sk, :p)"),
 		ExpressionAttributeNames:  map[string]string{"#pk": attrPK, "#sk": attrSK},
@@ -234,6 +239,37 @@ func (st *Store) GetFleet(ctx context.Context, company string) (store.Fleet, err
 	})
 	sort.Slice(f.Users, func(i, j int) bool { return f.Users[i].ID < f.Users[j].ID })
 	return f, nil // drivers and orders already come sorted by their keys
+}
+
+func (st *Store) ListFleetUnits(ctx context.Context, company string) ([]store.Versioned[model.FleetUnit], error) {
+	if err := st.checkCompany(company); err != nil {
+		return nil, err
+	}
+	items, err := st.query(ctx, dynamodb.QueryInput{
+		KeyConditionExpression:    aws.String("#pk = :pk AND begins_with(#sk, :prefix)"),
+		ExpressionAttributeNames:  map[string]string{"#pk": attrPK, "#sk": attrSK},
+		ExpressionAttributeValues: attrs{":pk": s(pkOf(company)), ":prefix": s("F#FU#")},
+	}, 0)
+	if err != nil {
+		return nil, err
+	}
+	units := make([]store.Versioned[model.FleetUnit], 0, len(items))
+	for _, item := range items {
+		unit, version, err := unmarshal[model.FleetUnit](item)
+		if err != nil {
+			return nil, err
+		}
+		units = append(units, store.Versioned[model.FleetUnit]{Item: unit, Version: version})
+	}
+	sort.Slice(units, func(i, j int) bool { return units[i].Item.TractorPlate < units[j].Item.TractorPlate })
+	return units, nil
+}
+
+func (st *Store) GetFleetUnit(ctx context.Context, company, id string) (store.Versioned[model.FleetUnit], error) {
+	if !store.ValidID(id) {
+		return store.Versioned[model.FleetUnit]{}, orInvalid(st.checkCompany(company))
+	}
+	return get[model.FleetUnit](ctx, st, company, skFleetUnit(id))
 }
 
 func (st *Store) GetDriver(ctx context.Context, company, id string) (store.Versioned[model.Driver], error) {
@@ -342,11 +378,12 @@ func (st *Store) GetOrderSeq(ctx context.Context, company string) (store.Version
 
 // write describes one item of a Commit before it is turned into a DynamoDB operation.
 type write struct {
-	sk     string
-	lsi    string // sort key of the local index, only for orders
-	body   string
-	expect int64
-	remove bool
+	sk         string
+	lsi        string // sort key of the local index, only for orders
+	body       string
+	expect     int64
+	expectBody string
+	remove     bool
 }
 
 func (st *Store) Commit(ctx context.Context, company string, w store.Writes) error {
@@ -359,6 +396,33 @@ func (st *Store) Commit(ctx context.Context, company string, w store.Writes) err
 	var ws []write
 	for _, p := range w.Vehicles {
 		ws = append(ws, write{sk: skVehicle(p.Item), body: body(p.Item), expect: p.Version})
+	}
+	for _, m := range w.FleetUnits {
+		if m.Delete {
+			ws = append(ws, write{sk: skFleetUnit(m.Item.ID), expect: m.Version, remove: true})
+			ws = append(ws,
+				write{sk: skFleetUnitPlate(m.Item.TractorPlate), expectBody: body(m.Item.ID), remove: true},
+				write{sk: skFleetUnitPlate(m.Item.TrailerPlate), expectBody: body(m.Item.ID), remove: true},
+			)
+			continue
+		}
+		ws = append(ws, write{sk: skFleetUnit(m.Item.ID), body: body(m.Item), expect: m.Version})
+		previousPlates := map[string]bool{}
+		if m.Previous != nil {
+			previousPlates[m.Previous.TractorPlate] = true
+			previousPlates[m.Previous.TrailerPlate] = true
+		}
+		nextPlates := map[string]bool{m.Item.TractorPlate: true, m.Item.TrailerPlate: true}
+		for plate := range previousPlates {
+			if !nextPlates[plate] {
+				ws = append(ws, write{sk: skFleetUnitPlate(plate), expectBody: body(m.Item.ID), remove: true})
+			}
+		}
+		for plate := range nextPlates {
+			if !previousPlates[plate] {
+				ws = append(ws, write{sk: skFleetUnitPlate(plate), body: body(m.Item.ID)})
+			}
+		}
 	}
 	for _, p := range w.Drivers {
 		ws = append(ws, write{sk: skDriver(p.Item.ID), body: body(p.Item), expect: p.Version})
@@ -397,6 +461,14 @@ func (st *Store) Commit(ctx context.Context, company string, w store.Writes) err
 func (st *Store) op(company string, x write) types.TransactWriteItem {
 	key := attrs{attrPK: s(pkOf(company)), attrSK: s(x.sk)}
 	if x.remove {
+		if x.expectBody != "" {
+			return types.TransactWriteItem{Delete: &types.Delete{
+				TableName: aws.String(st.table), Key: key,
+				ConditionExpression:       aws.String("#d = :owner"),
+				ExpressionAttributeNames:  map[string]string{"#d": attrD},
+				ExpressionAttributeValues: attrs{":owner": s(x.expectBody)},
+			}}
+		}
 		return types.TransactWriteItem{Delete: &types.Delete{
 			TableName: aws.String(st.table), Key: key,
 			ConditionExpression:       aws.String("#v = :expected"),

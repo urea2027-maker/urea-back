@@ -62,6 +62,14 @@ type Vehicle struct {
 	Plate string      `json:"plate"`
 }
 
+// FleetUnit is the administrative registration of one tractor and its trailer.
+type FleetUnit struct {
+	ID           string `json:"id"`
+	TractorPlate string `json:"tractorPlate"`
+	TrailerPlate string `json:"trailerPlate"`
+	Model        string `json:"model"`
+}
+
 // Position is the last known position of a driver.
 type Position struct {
 	Point api.GeoPoint `json:"point"`

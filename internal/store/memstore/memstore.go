@@ -21,6 +21,8 @@ type versioned struct {
 
 type company struct {
 	vehicles   map[string]versioned // kind/plate
+	fleetUnits map[string]versioned
+	unitPlates map[string]string // normalized plate -> fleet unit id
 	drivers    map[string]versioned
 	users      map[string]versioned
 	trips      map[string]versioned
@@ -47,7 +49,8 @@ func (s *Store) co(id string) (*company, error) {
 	c := s.companies[id]
 	if c == nil {
 		c = &company{
-			vehicles: map[string]versioned{}, drivers: map[string]versioned{}, users: map[string]versioned{}, trips: map[string]versioned{},
+			vehicles: map[string]versioned{}, fleetUnits: map[string]versioned{}, unitPlates: map[string]string{},
+			drivers: map[string]versioned{}, users: map[string]versioned{}, trips: map[string]versioned{},
 			orders: map[string]versioned{}, positions: map[string]model.Position{},
 			violations: map[string][]api.SpeedViolation{}, telemetry: map[string][]api.TelemetrySample{},
 		}
@@ -87,6 +90,7 @@ func (s *Store) GetFleet(_ context.Context, companyID string) (store.Fleet, erro
 	if err != nil {
 		return store.Fleet{}, err
 	}
+
 	f := store.Fleet{Positions: map[string]model.Position{}}
 	for _, e := range c.vehicles {
 		f.Vehicles = append(f.Vehicles, dec[model.Vehicle](e.data))
@@ -111,6 +115,31 @@ func (s *Store) GetFleet(_ context.Context, companyID string) (store.Fleet, erro
 	sort.Slice(f.Users, func(i, j int) bool { return f.Users[i].ID < f.Users[j].ID })
 	sortOrders(f.Orders)
 	return f, nil
+}
+
+func (s *Store) ListFleetUnits(_ context.Context, companyID string) ([]store.Versioned[model.FleetUnit], error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, err := s.co(companyID)
+	if err != nil {
+		return nil, err
+	}
+	units := make([]store.Versioned[model.FleetUnit], 0, len(c.fleetUnits))
+	for _, entry := range c.fleetUnits {
+		units = append(units, store.Versioned[model.FleetUnit]{Item: dec[model.FleetUnit](entry.data), Version: entry.v})
+	}
+	sort.Slice(units, func(i, j int) bool { return units[i].Item.TractorPlate < units[j].Item.TractorPlate })
+	return units, nil
+}
+
+func (s *Store) GetFleetUnit(_ context.Context, companyID, id string) (store.Versioned[model.FleetUnit], error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, err := s.co(companyID)
+	if err != nil || !store.ValidID(id) {
+		return store.Versioned[model.FleetUnit]{}, orNotFound(err)
+	}
+	return get[model.FleetUnit](c.fleetUnits, id)
 }
 
 func (s *Store) ListUserProfiles(_ context.Context, companyID string) ([]model.UserProfile, error) {
@@ -309,6 +338,43 @@ func (s *Store) Commit(_ context.Context, companyID string, w store.Writes) erro
 		if err := stageDelete(items, d.ID, d.Version); err != nil {
 			return err
 		}
+	}
+	for _, m := range w.FleetUnits {
+		cur, exists := c.fleetUnits[m.Item.ID]
+		if err := check(cur, exists, m.Version); err != nil {
+			return err
+		}
+		var previous model.FleetUnit
+		if exists {
+			previous = dec[model.FleetUnit](cur.data)
+		}
+		if m.Previous != nil && (!exists || previous != *m.Previous) {
+			return store.ErrConflict
+		}
+		if m.Delete && (!exists || c.unitPlates[previous.TractorPlate] != m.Item.ID || c.unitPlates[previous.TrailerPlate] != m.Item.ID) {
+			return store.ErrConflict
+		}
+		if !m.Delete {
+			for _, plate := range []string{m.Item.TractorPlate, m.Item.TrailerPlate} {
+				if owner, ok := c.unitPlates[plate]; ok && owner != m.Item.ID {
+					return store.ErrConflict
+				}
+			}
+		}
+		next, data := cur.v+1, enc(m.Item)
+		todo = append(todo, func() {
+			if exists {
+				delete(c.unitPlates, previous.TractorPlate)
+				delete(c.unitPlates, previous.TrailerPlate)
+			}
+			if m.Delete {
+				delete(c.fleetUnits, m.Item.ID)
+				return
+			}
+			c.fleetUnits[m.Item.ID] = versioned{v: next, data: data}
+			c.unitPlates[m.Item.TractorPlate] = m.Item.ID
+			c.unitPlates[m.Item.TrailerPlate] = m.Item.ID
+		})
 	}
 	if p := w.OrderSeq; p != nil {
 		if err := check(c.seq, c.seq.v != 0, p.Version); err != nil {

@@ -173,7 +173,7 @@ type operation struct {
 func (h *harness) operations() []operation {
 	var ops []operation
 	for path, item := range h.spec.Paths.Map() {
-		concrete := strings.NewReplacer("{driverId}", "driver-user", "{orderId}", "OS-4921").Replace(path)
+		concrete := strings.NewReplacer("{driverId}", "driver-user", "{orderId}", "OS-4921", "{unitId}", "unit-1").Replace(path)
 		for method, op := range item.Operations() {
 			o := operation{method: method, path: concrete, hasBody: op.RequestBody != nil}
 			if op.Security != nil && len(*op.Security) == 0 {
@@ -192,8 +192,46 @@ func (h *harness) operations() []operation {
 
 func TestTheContractHasAllTheOperations(t *testing.T) {
 	h := newHarness(t, nil)
-	if n := len(h.operations()); n != 19 {
+	if n := len(h.operations()); n != 23 {
 		t.Fatalf("the contract has %d operations; if you added one, give it x-roles and update this number", n)
+	}
+}
+
+func TestAdminFleetUnitCRUDIsAdminOnlyAndEnforcesPlateUniqueness(t *testing.T) {
+	h := newHarness(t, nil)
+	for _, role := range []api.Role{api.RoleDriver, api.RoleMaintenance} {
+		if r := h.as(role, http.MethodGet, "/admin/fleet-units", nil); r.status != http.StatusForbidden {
+			t.Fatalf("%s listed fleet units: %d", role, r.status)
+		}
+	}
+	input := map[string]any{"tractorPlate": " t-101 ", "trailerPlate": "r-101", "model": " Volvo FH "}
+	createdReply := h.as(api.RoleAdmin, http.MethodPost, "/admin/fleet-units", input)
+	if createdReply.status != http.StatusCreated {
+		t.Fatalf("create status %d: %s", createdReply.status, createdReply.body)
+	}
+	var created api.FleetUnit
+	createdReply.json(t, &created)
+	if created.TractorPlate != "T-101" || created.TrailerPlate != "R-101" || created.Model != "Volvo FH" {
+		t.Fatalf("created unit %+v", created)
+	}
+	duplicate := map[string]any{"tractorPlate": "R-101", "trailerPlate": "R-202", "model": "Scania"}
+	if r := h.as(api.RoleAdmin, http.MethodPost, "/admin/fleet-units", duplicate); r.status != http.StatusConflict {
+		t.Fatalf("duplicate cross-type plate status %d: %s", r.status, r.body)
+	}
+	changed := map[string]any{"tractorPlate": "T-102", "trailerPlate": "R-102", "model": "Volvo FH 540"}
+	if r := h.as(api.RoleAdmin, http.MethodPut, "/admin/fleet-units/"+created.Id, changed); r.status != http.StatusOK {
+		t.Fatalf("update status %d: %s", r.status, r.body)
+	}
+	var listed api.FleetUnitList
+	h.as(api.RoleAdmin, http.MethodGet, "/admin/fleet-units", nil).json(t, &listed)
+	if len(listed.Units) != 1 || listed.Units[0].Model != "Volvo FH 540" {
+		t.Fatalf("listed units %+v", listed)
+	}
+	if r := h.as(api.RoleAdmin, http.MethodDelete, "/admin/fleet-units/"+created.Id, nil); r.status != http.StatusNoContent {
+		t.Fatalf("delete status %d: %s", r.status, r.body)
+	}
+	if r := h.as(api.RoleAdmin, http.MethodPost, "/admin/fleet-units", changed); r.status != http.StatusCreated {
+		t.Fatalf("released plates were not reusable: %d: %s", r.status, r.body)
 	}
 }
 
