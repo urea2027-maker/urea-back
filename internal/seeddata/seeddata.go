@@ -1,6 +1,6 @@
 // Package seeddata loads a fleet into a store: the demo fleet (the same data as the front-end mocks)
-// for local development, or a real fleet from a JSON file. There is no admin screen to create
-// drivers, vehicles or trips yet, so this is how they get into the database.
+// for local development, or legacy/initial data from a JSON file. Admin screens can create driver
+// accounts, register fleet units and issue dispatch trips; seeding remains useful for initial state.
 package seeddata
 
 import (

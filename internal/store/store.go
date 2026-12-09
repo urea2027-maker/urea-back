@@ -92,10 +92,16 @@ type Fleet struct {
 	Positions map[string]model.Position // by driver id
 }
 
+type TripRecord struct {
+	Item    model.Trip
+	Version int64
+}
+
 type Store interface {
 	GetFleet(ctx context.Context, companyID string) (Fleet, error)
 	ListFleetUnits(ctx context.Context, companyID string) ([]Versioned[model.FleetUnit], error)
 	GetFleetUnit(ctx context.Context, companyID, unitID string) (Versioned[model.FleetUnit], error)
+	ListTrips(ctx context.Context, companyID string) ([]TripRecord, error)
 	ListUserProfiles(ctx context.Context, companyID string) ([]model.UserProfile, error)
 	GetDriver(ctx context.Context, companyID, driverID string) (Versioned[model.Driver], error)
 	GetUser(ctx context.Context, companyID, userID string) (Versioned[model.UserProfile], error)
@@ -186,7 +192,8 @@ func (w Writes) Validate() error {
 	for _, m := range w.FleetUnits {
 		if !ValidID(m.Item.ID) || !platePattern.MatchString(m.Item.TractorPlate) ||
 			!platePattern.MatchString(m.Item.TrailerPlate) || m.Item.TractorPlate == m.Item.TrailerPlate ||
-			strings.TrimSpace(m.Item.Model) == "" || len([]rune(m.Item.Model)) > 100 {
+			strings.TrimSpace(m.Item.Model) == "" || len([]rune(m.Item.Model)) > 100 ||
+			(m.Item.AssignedDriverID != "" && !ValidID(m.Item.AssignedDriverID)) {
 			return fmt.Errorf("%w: fleet unit", ErrInvalid)
 		}
 		if err := add("fleet-unit", m.Item.ID); err != nil {
@@ -202,12 +209,23 @@ func (w Writes) Validate() error {
 			if m.Version < 1 || m.Previous != nil {
 				return fmt.Errorf("%w: fleet unit delete", ErrInvalid)
 			}
+			if m.Item.AssignedDriverID != "" {
+				return fmt.Errorf("%w: assigned fleet unit cannot be deleted", ErrInvalid)
+			}
 		} else if m.Version == 0 {
 			if m.Previous != nil {
 				return fmt.Errorf("%w: fleet unit create", ErrInvalid)
 			}
 		} else if m.Version < 1 || m.Previous == nil || m.Previous.ID != m.Item.ID {
 			return fmt.Errorf("%w: fleet unit update", ErrInvalid)
+		}
+		if m.Previous != nil {
+			previous := m.Previous
+			if previous.AssignedDriverID != "" && (m.Delete || previous.TractorPlate != m.Item.TractorPlate ||
+				previous.TrailerPlate != m.Item.TrailerPlate || previous.Model != m.Item.Model ||
+				(m.Item.AssignedDriverID != "" && m.Item.AssignedDriverID != previous.AssignedDriverID)) {
+				return fmt.Errorf("%w: assigned fleet unit cannot be edited or reassigned", ErrInvalid)
+			}
 		}
 		unitWrites := 1 // the fleet unit record
 		if m.Delete || m.Previous == nil {

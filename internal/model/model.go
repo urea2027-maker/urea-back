@@ -39,8 +39,10 @@ type UserProfile struct {
 // view is built, so they are never stored twice.
 type Trip struct {
 	DriverID    string             `json:"driverId"`
+	FleetUnitID string             `json:"fleetUnitId,omitempty"`
 	Vehicle     api.TripVehicle    `json:"vehicle"`
 	Dispatch    api.DispatchSheet  `json:"dispatch"`
+	Origin      api.Destination    `json:"origin,omitempty"`
 	Destination api.Destination    `json:"destination"`
 	Route       []api.GeoPoint     `json:"route"`
 	Inspection  api.TripInspection `json:"inspection"`
@@ -64,10 +66,11 @@ type Vehicle struct {
 
 // FleetUnit is the administrative registration of one tractor and its trailer.
 type FleetUnit struct {
-	ID           string `json:"id"`
-	TractorPlate string `json:"tractorPlate"`
-	TrailerPlate string `json:"trailerPlate"`
-	Model        string `json:"model"`
+	ID               string `json:"id"`
+	TractorPlate     string `json:"tractorPlate"`
+	TrailerPlate     string `json:"trailerPlate"`
+	Model            string `json:"model"`
+	AssignedDriverID string `json:"assignedDriverId,omitempty"`
 }
 
 // Position is the last known position of a driver.

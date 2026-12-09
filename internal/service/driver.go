@@ -200,7 +200,30 @@ func (s *Service) ConfirmUnload(ctx context.Context, c auth.Claims) (api.DriverT
 		}
 		at := s.now()
 		t.Status, t.UnloadedAt = api.TripStatusCompleted, &at
-		if err := s.write(ctx, c, st, st.driver.Item, t); err != nil {
+		d := st.driver.Item
+		d.Destination = nil
+		w := store.Writes{
+			Drivers: []store.Put[model.Driver]{{Item: d, Version: st.driver.Version}},
+			Trips:   []store.Put[model.Trip]{{Item: t, Version: st.trip.Version}},
+		}
+		if t.FleetUnitID != "" {
+			unit, err := s.store.GetFleetUnit(ctx, c.CompanyID, t.FleetUnitID)
+			if err != nil {
+				return notFound(err, "assigned fleet unit")
+			}
+			if unit.Item.AssignedDriverID != "" && unit.Item.AssignedDriverID != c.UserID {
+				return fail(ErrBlocked, "fleet unit is reserved for another driver")
+			}
+			if unit.Item.AssignedDriverID == c.UserID {
+				previous := unit.Item
+				released := previous
+				released.AssignedDriverID = ""
+				w.FleetUnits = append(w.FleetUnits, store.FleetUnitMutation{
+					Item: released, Version: unit.Version, Previous: &previous,
+				})
+			}
+		}
+		if err := s.store.Commit(ctx, c.CompanyID, w); err != nil {
 			return err
 		}
 		out = t

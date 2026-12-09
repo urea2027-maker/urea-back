@@ -192,7 +192,7 @@ func (h *harness) operations() []operation {
 
 func TestTheContractHasAllTheOperations(t *testing.T) {
 	h := newHarness(t, nil)
-	if n := len(h.operations()); n != 23 {
+	if n := len(h.operations()); n != 25 {
 		t.Fatalf("the contract has %d operations; if you added one, give it x-roles and update this number", n)
 	}
 }
@@ -232,6 +232,58 @@ func TestAdminFleetUnitCRUDIsAdminOnlyAndEnforcesPlateUniqueness(t *testing.T) {
 	}
 	if r := h.as(api.RoleAdmin, http.MethodPost, "/admin/fleet-units", changed); r.status != http.StatusCreated {
 		t.Fatalf("released plates were not reusable: %d: %s", r.status, r.body)
+	}
+}
+
+func TestAdminDispatchAssignmentFeedsDriverFleetAndDispatch(t *testing.T) {
+	h := newHarness(t, nil)
+	for _, role := range []api.Role{api.RoleDriver, api.RoleMaintenance} {
+		if r := h.as(role, http.MethodGet, "/admin/dispatch-assignments", nil); r.status != http.StatusForbidden {
+			t.Fatalf("%s listed dispatch assignments: %d", role, r.status)
+		}
+	}
+	unitReply := h.as(api.RoleAdmin, http.MethodPost, "/admin/fleet-units", map[string]any{
+		"tractorPlate": "T-9001", "trailerPlate": "R-9001", "model": "Volvo FH",
+	})
+	if unitReply.status != http.StatusCreated {
+		t.Fatalf("create unit status %d: %s", unitReply.status, unitReply.body)
+	}
+	var unit api.FleetUnit
+	unitReply.json(t, &unit)
+	input := map[string]any{
+		"driverId": "driver-user", "fleetUnitId": unit.Id,
+		"origin":      map[string]any{"name": "Base Campinas", "address": "Rua Central 10", "point": map[string]any{"lat": -22.91, "lng": -47.06}},
+		"destination": map[string]any{"name": "Hospital Central", "address": "Av. Norte 20", "point": map[string]any{"lat": -23.55, "lng": -46.63}},
+		"product":     "Oxígeno líquido",
+	}
+	createdReply := h.as(api.RoleAdmin, http.MethodPost, "/admin/dispatch-assignments", input)
+	if createdReply.status != http.StatusCreated {
+		t.Fatalf("create assignment status %d: %s", createdReply.status, createdReply.body)
+	}
+	var created api.DispatchAssignment
+	createdReply.json(t, &created)
+	if created.DriverId != "driver-user" || created.FleetUnit.Id != unit.Id || len(created.Route) != 2 ||
+		created.Route[0].Lat != -22.91 || created.Route[1].Lat != -23.55 || created.Dispatch.Product != "Oxígeno líquido" ||
+		created.Dispatch.Signature.SignedBy != "Demo Urea" || created.Dispatch.Signature.Code == "" {
+		t.Fatalf("assignment was incomplete: %+v", created)
+	}
+	if created.FleetUnit.AssignedDriverId == nil || *created.FleetUnit.AssignedDriverId != "driver-user" {
+		t.Fatalf("unit reservation not returned: %+v", created.FleetUnit)
+	}
+	trip, err := h.store.GetTrip(context.Background(), h.company, "driver-user")
+	if err != nil || trip.Item.FleetUnitID != unit.Id || trip.Item.Status != api.TripStatusIdle || trip.Item.Vehicle.TractorPlate != "T-9001" {
+		t.Fatalf("trip not persisted: %+v, %v", trip, err)
+	}
+	var overview api.DispatchAssignmentOverview
+	h.as(api.RoleAdmin, http.MethodGet, "/admin/dispatch-assignments", nil).json(t, &overview)
+	if len(overview.Assignments) != 1 || len(overview.Drivers) == 0 || overview.Drivers[0].Available {
+		t.Fatalf("assignment availability was not updated: %+v", overview)
+	}
+	if r := h.as(api.RoleAdmin, http.MethodPost, "/admin/dispatch-assignments", input); r.status != http.StatusConflict {
+		t.Fatalf("duplicate planned assignment status %d: %s", r.status, r.body)
+	}
+	if r := h.as(api.RoleDriver, http.MethodPost, "/admin/dispatch-assignments", input); r.status != http.StatusForbidden {
+		t.Fatalf("driver created an assignment: %d", r.status)
 	}
 }
 

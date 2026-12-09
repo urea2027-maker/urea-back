@@ -317,6 +317,11 @@ func Run(t *testing.T, newStore Factory) {
 			len(f.Orders) != 2 || f.Orders[0].Id != "OS-1" || f.Positions["d1"].Point.Lng != 2 {
 			t.Fatalf("got %+v", f)
 		}
+		trips, err := s.ListTrips(ctx, co)
+		must(t, err)
+		if len(trips) != 1 || trips[0].Item.DriverID != "d1" || trips[0].Version != 1 {
+			t.Fatalf("listed trips %+v", trips)
+		}
 	})
 
 	t.Run("fleet unit records reserve both plates and release them on delete", func(t *testing.T) {
@@ -328,6 +333,11 @@ func Run(t *testing.T, newStore Factory) {
 		if got.Item != unit || got.Version != 1 {
 			t.Fatalf("got %+v", got)
 		}
+		fleet, err := s.GetFleet(ctx, co)
+		must(t, err)
+		if len(fleet.Vehicles) != 2 {
+			t.Fatalf("registered unit was not reflected in the fleet snapshot: %+v", fleet.Vehicles)
+		}
 		other := model.FleetUnit{ID: "unit-2", TractorPlate: "T-200", TrailerPlate: "R-100", Model: "Scania"}
 		wantErr(t, s.Commit(ctx, co, store.Writes{FleetUnits: []store.FleetUnitMutation{{Item: other}}}), store.ErrConflict)
 		unit.Model = "Volvo FH 540"
@@ -338,7 +348,14 @@ func Run(t *testing.T, newStore Factory) {
 		if len(listed) != 1 || listed[0].Item.Model != unit.Model || listed[0].Version != 2 {
 			t.Fatalf("got %+v", listed)
 		}
-		must(t, s.Commit(ctx, co, store.Writes{FleetUnits: []store.FleetUnitMutation{{Item: unit, Version: 2, Delete: true}}}))
+		unit.AssignedDriverID = "driver-1"
+		previous = listed[0].Item
+		must(t, s.Commit(ctx, co, store.Writes{FleetUnits: []store.FleetUnitMutation{{Item: unit, Version: 2, Previous: &previous}}}))
+		wantErr(t, s.Commit(ctx, co, store.Writes{FleetUnits: []store.FleetUnitMutation{{Item: unit, Version: 3, Delete: true}}}), store.ErrInvalid)
+		unit.AssignedDriverID = ""
+		previous = model.FleetUnit{ID: unit.ID, TractorPlate: unit.TractorPlate, TrailerPlate: unit.TrailerPlate, Model: unit.Model, AssignedDriverID: "driver-1"}
+		must(t, s.Commit(ctx, co, store.Writes{FleetUnits: []store.FleetUnitMutation{{Item: unit, Version: 3, Previous: &previous}}}))
+		must(t, s.Commit(ctx, co, store.Writes{FleetUnits: []store.FleetUnitMutation{{Item: unit, Version: 4, Delete: true}}}))
 		must(t, s.Commit(ctx, co, store.Writes{FleetUnits: []store.FleetUnitMutation{{Item: other}}}))
 	})
 

@@ -31,6 +31,14 @@ func (s *Service) GetFleet(ctx context.Context, c auth.Claims) (api.FleetSnapsho
 	if err != nil {
 		return api.FleetSnapshot{}, err
 	}
+	trips, err := s.store.ListTrips(ctx, c.CompanyID)
+	if err != nil {
+		return api.FleetSnapshot{}, err
+	}
+	tripStatusByDriver := make(map[string]api.TripStatus, len(trips))
+	for _, trip := range trips {
+		tripStatusByDriver[trip.Item.DriverID] = trip.Item.Status
+	}
 	out := api.FleetSnapshot{
 		Tractors: []api.Vehicle{}, Trailers: []api.Vehicle{},
 		Drivers: make([]api.Driver, 0, len(f.Drivers)), ServiceOrders: s.orderViews(ctx, f.Orders),
@@ -55,7 +63,11 @@ func (s *Service) GetFleet(ctx context.Context, c auth.Claims) (api.FleetSnapsho
 		if p, ok := f.Positions[d.ID]; ok {
 			pos = &p
 		}
-		out.Drivers = append(out.Drivers, driverView(d, pos))
+		var tripStatus *api.TripStatus
+		if status, ok := tripStatusByDriver[d.ID]; ok {
+			tripStatus = &status
+		}
+		out.Drivers = append(out.Drivers, driverView(d, pos, tripStatus))
 	}
 	if c.Role == api.RoleAdmin {
 		for _, u := range f.Users {
@@ -95,7 +107,11 @@ func (s *Service) AssignDestination(ctx context.Context, c auth.Claims, driverID
 		switch trip, err := s.store.GetTrip(ctx, c.CompanyID, driverID); {
 		case err == nil:
 			t := trip.Item
+			if t.FleetUnitID != "" {
+				return fail(ErrInvalid, "use a complete dispatch assignment to change this trip")
+			}
 			t.Destination.Name = destination
+			t.Dispatch.Destination = destination
 			w.Trips = []store.Put[model.Trip]{{Item: t, Version: trip.Version}}
 		case !errors.Is(err, store.ErrNotFound):
 			return err
@@ -113,7 +129,7 @@ func (s *Service) AssignDestination(ctx context.Context, c auth.Claims, driverID
 	if p, err := s.store.GetPosition(ctx, c.CompanyID, driverID); err == nil {
 		pos = &p
 	}
-	return driverView(out, pos), nil
+	return driverView(out, pos, nil), nil
 }
 
 type newOrder struct {

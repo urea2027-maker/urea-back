@@ -92,8 +92,21 @@ func (s *Store) GetFleet(_ context.Context, companyID string) (store.Fleet, erro
 	}
 
 	f := store.Fleet{Positions: map[string]model.Position{}}
+	seenVehicles := map[string]bool{}
 	for _, e := range c.vehicles {
-		f.Vehicles = append(f.Vehicles, dec[model.Vehicle](e.data))
+		v := dec[model.Vehicle](e.data)
+		f.Vehicles = append(f.Vehicles, v)
+		seenVehicles[string(v.Kind)+"/"+v.Plate] = true
+	}
+	for _, e := range c.fleetUnits {
+		unit := dec[model.FleetUnit](e.data)
+		for _, v := range []model.Vehicle{{Kind: model.Tractor, Plate: unit.TractorPlate}, {Kind: model.Trailer, Plate: unit.TrailerPlate}} {
+			key := string(v.Kind) + "/" + v.Plate
+			if !seenVehicles[key] {
+				f.Vehicles = append(f.Vehicles, v)
+				seenVehicles[key] = true
+			}
+		}
 	}
 	for _, e := range c.drivers {
 		f.Drivers = append(f.Drivers, dec[model.Driver](e.data))
@@ -193,6 +206,21 @@ func (s *Store) GetTrip(_ context.Context, companyID, id string) (store.Versione
 		return store.Versioned[model.Trip]{}, orNotFound(err)
 	}
 	return get[model.Trip](c.trips, id)
+}
+
+func (s *Store) ListTrips(_ context.Context, companyID string) ([]store.TripRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, err := s.co(companyID)
+	if err != nil {
+		return nil, err
+	}
+	trips := make([]store.TripRecord, 0, len(c.trips))
+	for _, entry := range c.trips {
+		trips = append(trips, store.TripRecord{Item: dec[model.Trip](entry.data), Version: entry.v})
+	}
+	sort.Slice(trips, func(i, j int) bool { return trips[i].Item.DriverID < trips[j].Item.DriverID })
+	return trips, nil
 }
 
 func (s *Store) GetOrder(_ context.Context, companyID, id string) (store.Versioned[api.ServiceOrder], error) {

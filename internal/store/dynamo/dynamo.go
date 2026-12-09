@@ -201,6 +201,15 @@ func (st *Store) GetFleet(ctx context.Context, company string) (store.Fleet, err
 	for _, m := range items {
 		sk := m[attrSK].(*types.AttributeValueMemberS).Value
 		switch {
+		case strings.HasPrefix(sk, "F#FU#"):
+			unit, _, err := unmarshal[model.FleetUnit](m)
+			if err != nil {
+				return store.Fleet{}, err
+			}
+			f.Vehicles = append(f.Vehicles,
+				model.Vehicle{Kind: model.Tractor, Plate: unit.TractorPlate},
+				model.Vehicle{Kind: model.Trailer, Plate: unit.TrailerPlate},
+			)
 		case strings.HasPrefix(sk, "F#D#"):
 			d, _, err := unmarshal[model.Driver](m)
 			if err != nil {
@@ -233,6 +242,16 @@ func (st *Store) GetFleet(ctx context.Context, company string) (store.Fleet, err
 			f.Positions[strings.TrimPrefix(sk, "F#P#")] = p
 		}
 	}
+	uniqueVehicles := make([]model.Vehicle, 0, len(f.Vehicles))
+	seenVehicles := map[string]bool{}
+	for _, vehicle := range f.Vehicles {
+		key := string(vehicle.Kind) + "/" + vehicle.Plate
+		if !seenVehicles[key] {
+			uniqueVehicles = append(uniqueVehicles, vehicle)
+			seenVehicles[key] = true
+		}
+	}
+	f.Vehicles = uniqueVehicles
 	sort.Slice(f.Vehicles, func(i, j int) bool {
 		a, b := f.Vehicles[i], f.Vehicles[j]
 		return a.Kind < b.Kind || a.Kind == b.Kind && a.Plate < b.Plate
@@ -315,6 +334,30 @@ func (st *Store) GetTrip(ctx context.Context, company, id string) (store.Version
 		return store.Versioned[model.Trip]{}, orInvalid(st.checkCompany(company))
 	}
 	return get[model.Trip](ctx, st, company, skTrip(id))
+}
+
+func (st *Store) ListTrips(ctx context.Context, company string) ([]store.TripRecord, error) {
+	if err := st.checkCompany(company); err != nil {
+		return nil, err
+	}
+	items, err := st.query(ctx, dynamodb.QueryInput{
+		KeyConditionExpression:    aws.String("#pk = :pk AND begins_with(#sk, :prefix)"),
+		ExpressionAttributeNames:  map[string]string{"#pk": attrPK, "#sk": attrSK},
+		ExpressionAttributeValues: attrs{":pk": s(pkOf(company)), ":prefix": s("T#")},
+	}, 0)
+	if err != nil {
+		return nil, err
+	}
+	trips := make([]store.TripRecord, 0, len(items))
+	for _, item := range items {
+		trip, version, err := unmarshal[model.Trip](item)
+		if err != nil {
+			return nil, err
+		}
+		trips = append(trips, store.TripRecord{Item: trip, Version: version})
+	}
+	sort.Slice(trips, func(i, j int) bool { return trips[i].Item.DriverID < trips[j].Item.DriverID })
+	return trips, nil
 }
 
 func (st *Store) GetOrder(ctx context.Context, company, id string) (store.Versioned[api.ServiceOrder], error) {

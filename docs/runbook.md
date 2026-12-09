@@ -96,7 +96,9 @@ está implementado. No compartas contraseñas por correo, chat o tickets.
 
 ## Carga inicial de flota
 
-No hay pantalla administrativa para crear conductores, vehículos y viajes. Para desarrollo local:
+Administración permite gestionar cuentas, registrar unidades caballo/carreta e emitir asignaciones
+completas a conductores habilitados. El cargador sigue disponible para datos heredados, posiciones
+iniciales, restauración y desarrollo local:
 
 ```sh
 go run ./cmd/seed -endpoint http://localhost:8000 -table urea-local -company white-martins -demo -create-table

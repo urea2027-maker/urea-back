@@ -42,7 +42,11 @@ func storePlateValid(plate string) bool {
 }
 
 func fleetUnitView(unit model.FleetUnit) api.FleetUnit {
-	return api.FleetUnit{Id: unit.ID, TractorPlate: unit.TractorPlate, TrailerPlate: unit.TrailerPlate, Model: unit.Model}
+	view := api.FleetUnit{Id: unit.ID, TractorPlate: unit.TractorPlate, TrailerPlate: unit.TrailerPlate, Model: unit.Model}
+	if unit.AssignedDriverID != "" {
+		view.AssignedDriverId = &unit.AssignedDriverID
+	}
+	return view
 }
 
 func (s *Service) ListAdminFleetUnits(ctx context.Context, c auth.Claims) (api.FleetUnitList, error) {
@@ -50,9 +54,17 @@ func (s *Service) ListAdminFleetUnits(ctx context.Context, c auth.Claims) (api.F
 	if err != nil {
 		return api.FleetUnitList{}, err
 	}
+	owners, err := s.fleetUnitOwners(ctx, c.CompanyID, units)
+	if err != nil {
+		return api.FleetUnitList{}, err
+	}
 	out := api.FleetUnitList{Units: make([]api.FleetUnit, 0, len(units))}
 	for _, unit := range units {
-		out.Units = append(out.Units, fleetUnitView(unit.Item))
+		item := unit.Item
+		if item.AssignedDriverID == "" {
+			item.AssignedDriverID = owners[item.ID]
+		}
+		out.Units = append(out.Units, fleetUnitView(item))
 	}
 	return out, nil
 }
@@ -109,6 +121,17 @@ func (s *Service) UpdateAdminFleetUnit(ctx context.Context, c auth.Claims, id st
 		if err != nil {
 			return notFound(err, "fleet unit")
 		}
+		unitRecords, err := s.store.ListFleetUnits(ctx, c.CompanyID)
+		if err != nil {
+			return err
+		}
+		owners, err := s.fleetUnitOwners(ctx, c.CompanyID, unitRecords)
+		if err != nil {
+			return err
+		}
+		if current.Item.AssignedDriverID != "" || owners[id] != "" {
+			return fail(ErrBlocked, "fleet unit is assigned to a driver")
+		}
 		if err := s.checkFleetPlates(ctx, c.CompanyID, id, in.TractorPlate, in.TrailerPlate); err != nil {
 			return err
 		}
@@ -139,6 +162,17 @@ func (s *Service) DeleteAdminFleetUnit(ctx context.Context, c auth.Claims, id st
 		current, err := s.store.GetFleetUnit(ctx, c.CompanyID, id)
 		if err != nil {
 			return notFound(err, "fleet unit")
+		}
+		unitRecords, err := s.store.ListFleetUnits(ctx, c.CompanyID)
+		if err != nil {
+			return err
+		}
+		owners, err := s.fleetUnitOwners(ctx, c.CompanyID, unitRecords)
+		if err != nil {
+			return err
+		}
+		if current.Item.AssignedDriverID != "" || owners[id] != "" {
+			return fail(ErrBlocked, "fleet unit is assigned to a driver")
 		}
 		return s.store.Commit(ctx, c.CompanyID, store.Writes{FleetUnits: []store.FleetUnitMutation{{
 			Item: current.Item, Version: current.Version, Delete: true,

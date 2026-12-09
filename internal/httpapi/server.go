@@ -340,6 +340,30 @@ func (s *server) DeleteAdminFleetUnit(ctx context.Context, req api.DeleteAdminFl
 	return api.DeleteAdminFleetUnit204Response{}, nil
 }
 
+func (s *server) GetAdminDispatchAssignments(ctx context.Context, _ api.GetAdminDispatchAssignmentsRequestObject) (api.GetAdminDispatchAssignmentsResponseObject, error) {
+	c, err := claims(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out, err := s.svc.ListAdminDispatchAssignments(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	return api.GetAdminDispatchAssignments200JSONResponse(out), nil
+}
+
+func (s *server) CreateAdminDispatchAssignment(ctx context.Context, req api.CreateAdminDispatchAssignmentRequestObject) (api.CreateAdminDispatchAssignmentResponseObject, error) {
+	c, err := claims(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out, err := s.svc.CreateAdminDispatchAssignment(ctx, c, *req.Body)
+	if err != nil {
+		return nil, err
+	}
+	return api.CreateAdminDispatchAssignment201JSONResponse(out), nil
+}
+
 func (s *server) CreateUpload(ctx context.Context, req api.CreateUploadRequestObject) (api.CreateUploadResponseObject, error) {
 	c, err := claims(ctx)
 	if err != nil {

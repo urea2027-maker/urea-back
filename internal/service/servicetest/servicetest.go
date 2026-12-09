@@ -69,12 +69,27 @@ type env struct {
 	driver   auth.Claims
 }
 
+type assignmentDirectory struct {
+	service.UserDirectory
+	companyID string
+}
+
+func (d assignmentDirectory) List(_ context.Context, companyID string) ([]auth.ManagedUser, error) {
+	if companyID != d.companyID {
+		return nil, nil
+	}
+	return []auth.ManagedUser{
+		{ID: "driver-user", CompanyID: companyID, FirstName: "Driver", LastName: "Urea", Email: "driver@urea.com", Role: api.RoleDriver, Enabled: true},
+		{ID: "drv-02", CompanyID: companyID, FirstName: "Thiago", LastName: "Silva", Email: "thiago@urea.com", Role: api.RoleDriver, Enabled: true},
+	}, nil
+}
+
 func setup(t *testing.T, newStore Factory) *env {
 	t.Helper()
 	e := &env{t: t, st: newStore(t), notifier: &recorder{}, now: time.Now().UTC().Truncate(time.Millisecond)}
 	e.company = fmt.Sprintf("svc-%d-%d", time.Now().UnixNano()%1_000_000, seq.Add(1))
 	e.svc = service.New(service.Config{
-		Store: e.st, Photos: FakePhotos{}, Notifier: e.notifier,
+		Store: e.st, Photos: FakePhotos{}, Notifier: e.notifier, UserDirectory: assignmentDirectory{companyID: e.company},
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: func() time.Time { return e.now },
 	})
 	e.admin = auth.Claims{UserID: "demo-user", Name: "Demo Urea", Role: api.RoleAdmin, CompanyID: e.company}
@@ -128,6 +143,15 @@ func ok(t *testing.T, err error) {
 	}
 }
 
+func containsVehicle(vehicles []api.Vehicle, plate string) bool {
+	for _, vehicle := range vehicles {
+		if vehicle.Plate == plate {
+			return true
+		}
+	}
+	return false
+}
+
 // readyToGo completes the inspection and starts the trip of the driver.
 func (e *env) readyToGo() {
 	e.t.Helper()
@@ -148,6 +172,143 @@ func Run(t *testing.T, newStore Factory) {
 		e := setup(t, newStore)
 		created, err := e.svc.CreateAdminFleetUnit(ctx, e.admin, api.SaveFleetUnit{
 			TractorPlate: " t-100 ", TrailerPlate: " r-100 ", Model: " Volvo FH ",
+		})
+
+		t.Run("admin dispatch assigns driver, trip, map, fleet and releases after unload", func(t *testing.T) {
+			e := setup(t, newStore)
+			unit := model.FleetUnit{ID: "unit-dispatch-1", TractorPlate: "T-9001", TrailerPlate: "R-9001", Model: "Volvo FH"}
+			ok(t, e.st.Commit(ctx, e.company, store.Writes{FleetUnits: []store.FleetUnitMutation{{Item: unit}}}))
+			input := api.DispatchAssignmentInput{
+				DriverId: "driver-user", FleetUnitId: unit.ID,
+				Origin:      api.Destination{Name: "Base Campinas", Address: "Rua Central 10", Point: api.GeoPoint{Lat: -22.91, Lng: -47.06}},
+				Destination: api.Destination{Name: "Hospital Central", Address: "Av. Norte 20", Point: api.GeoPoint{Lat: -23.55, Lng: -46.63}},
+				Product:     "Oxígeno líquido",
+			}
+			created, err := e.svc.CreateAdminDispatchAssignment(ctx, e.admin, input)
+			ok(t, err)
+			if created.DriverId != "driver-user" || created.FleetUnit.Id != unit.ID || created.Status != api.TripStatusIdle ||
+				len(created.Route) != 2 || created.Route[0] != input.Origin.Point || created.Route[1] != input.Destination.Point {
+				t.Fatalf("bad assignment response: %+v", created)
+			}
+			if !strings.HasPrefix(created.Dispatch.Number, "HD-") || created.Dispatch.Signature.SignedBy != e.admin.Name || created.Dispatch.Signature.Code == "" {
+				t.Fatalf("dispatch metadata was not generated: %+v", created.Dispatch)
+			}
+			trip, err := e.st.GetTrip(ctx, e.company, "driver-user")
+			ok(t, err)
+			if trip.Item.FleetUnitID != unit.ID || trip.Item.Origin != input.Origin || trip.Item.Vehicle.Model != unit.Model ||
+				trip.Item.Inspection.Status != api.TripInspectionStatusPending {
+				t.Fatalf("trip was not initialized: %+v", trip.Item)
+			}
+			driver, err := e.st.GetDriver(ctx, e.company, "driver-user")
+			ok(t, err)
+			if driver.Item.TractorPlate != unit.TractorPlate || driver.Item.Destination == nil || *driver.Item.Destination != input.Destination.Name {
+				t.Fatalf("driver was not linked to the assignment: %+v", driver.Item)
+			}
+			storedUnit, err := e.st.GetFleetUnit(ctx, e.company, unit.ID)
+			ok(t, err)
+			if storedUnit.Item.AssignedDriverID != "driver-user" {
+				t.Fatalf("unit reservation missing: %+v", storedUnit.Item)
+			}
+			if _, err := e.svc.UpdateAdminFleetUnit(ctx, e.admin, unit.ID, api.SaveFleetUnit{
+				TractorPlate: "T-9002", TrailerPlate: "R-9002", Model: "Scania",
+			}); !errors.Is(err, service.ErrBlocked) {
+				t.Fatalf("assigned unit was edited: %v", err)
+			}
+			if err := e.svc.DeleteAdminFleetUnit(ctx, e.admin, unit.ID); !errors.Is(err, service.ErrBlocked) {
+				t.Fatalf("assigned unit was deleted: %v", err)
+			}
+			fleet, err := e.svc.GetFleet(ctx, e.admin)
+			ok(t, err)
+			if !containsVehicle(fleet.Tractors, unit.TractorPlate) || !containsVehicle(fleet.Trailers, unit.TrailerPlate) {
+				t.Fatalf("registered unit not reflected in fleet: %+v / %+v", fleet.Tractors, fleet.Trailers)
+			}
+			var driverInFleet *api.Driver
+			for i := range fleet.Drivers {
+				if fleet.Drivers[i].Id == "driver-user" {
+					driverInFleet = &fleet.Drivers[i]
+					break
+				}
+			}
+			if driverInFleet == nil || driverInFleet.TripStatus == nil || *driverInFleet.TripStatus != api.TripStatusIdle {
+				t.Fatalf("fleet snapshot did not show the pending departure: %+v", driverInFleet)
+			}
+			overview, err := e.svc.ListAdminDispatchAssignments(ctx, e.admin)
+			ok(t, err)
+			if len(overview.Assignments) == 0 || overview.Drivers[0].Available {
+				t.Fatalf("assignment not reflected in overview: %+v", overview)
+			}
+			if _, err := e.svc.CreateAdminDispatchAssignment(ctx, e.admin, input); !errors.Is(err, service.ErrBlocked) {
+				t.Fatalf("driver received a duplicate active assignment: %v", err)
+			}
+			_, err = e.svc.SubmitInspection(ctx, e.driver, allOK())
+			ok(t, err)
+			ok(t, func() error { _, err := e.svc.StartTrip(ctx, e.driver); return err }())
+			ok(t, func() error { _, err := e.svc.ConfirmArrival(ctx, e.driver, api.ArrivalSourceDriver); return err }())
+			ok(t, func() error { _, err := e.svc.ConfirmUnload(ctx, e.driver); return err }())
+			storedUnit, err = e.st.GetFleetUnit(ctx, e.company, unit.ID)
+			ok(t, err)
+			if storedUnit.Item.AssignedDriverID != "" {
+				t.Fatalf("unit was not released on unload: %+v", storedUnit.Item)
+			}
+			driver, err = e.st.GetDriver(ctx, e.company, "driver-user")
+			ok(t, err)
+			if driver.Item.Destination != nil {
+				t.Fatalf("completed destination remains active: %+v", driver.Item)
+			}
+			ok(t, e.svc.DeleteAdminFleetUnit(ctx, e.admin, unit.ID))
+			overview, err = e.svc.ListAdminDispatchAssignments(ctx, e.admin)
+			ok(t, err)
+			if len(overview.Assignments) != 1 || overview.Assignments[0].FleetUnit.TractorPlate != unit.TractorPlate {
+				t.Fatalf("completed dispatch history was not preserved: %+v", overview.Assignments)
+			}
+		})
+
+		t.Run("concurrent dispatches cannot reserve one unit for two drivers", func(t *testing.T) {
+			e := setup(t, newStore)
+			unit := model.FleetUnit{ID: "unit-race", TractorPlate: "T-9101", TrailerPlate: "R-9101", Model: "Scania"}
+			ok(t, e.st.Commit(ctx, e.company, store.Writes{FleetUnits: []store.FleetUnitMutation{{Item: unit}}}))
+			assignment := func(driverID string) api.DispatchAssignmentInput {
+				return api.DispatchAssignmentInput{
+					DriverId: driverID, FleetUnitId: unit.ID,
+					Origin:      api.Destination{Name: "Base", Address: "Road 1", Point: api.GeoPoint{Lat: -22, Lng: -47}},
+					Destination: api.Destination{Name: "Plant", Address: "Road 2", Point: api.GeoPoint{Lat: -23, Lng: -46}},
+					Product:     "Oxygen",
+				}
+			}
+			start := make(chan struct{})
+			results := make(chan error, 2)
+			var wg sync.WaitGroup
+			for _, driverID := range []string{"driver-user", "drv-02"} {
+				wg.Add(1)
+				go func(id string) {
+					defer wg.Done()
+					<-start
+					_, err := e.svc.CreateAdminDispatchAssignment(ctx, e.admin, assignment(id))
+					results <- err
+				}(driverID)
+			}
+			close(start)
+			wg.Wait()
+			close(results)
+			successes, blocked := 0, 0
+			for err := range results {
+				switch {
+				case err == nil:
+					successes++
+				case errors.Is(err, service.ErrBlocked):
+					blocked++
+				default:
+					t.Fatalf("unexpected assignment error: %v", err)
+				}
+			}
+			if successes != 1 || blocked != 1 {
+				t.Fatalf("successes=%d blocked=%d", successes, blocked)
+			}
+			storedUnit, err := e.st.GetFleetUnit(ctx, e.company, unit.ID)
+			ok(t, err)
+			if storedUnit.Item.AssignedDriverID == "" {
+				t.Fatal("concurrent assignment did not leave exactly one reservation")
+			}
 		})
 		ok(t, err)
 		if created.TractorPlate != "T-100" || created.TrailerPlate != "R-100" || created.Model != "Volvo FH" {
@@ -188,6 +349,66 @@ func Run(t *testing.T, newStore Factory) {
 			TractorPlate: "T-101", TrailerPlate: "R-101", Model: "Released plates",
 		}); err != nil {
 			t.Fatalf("deleted plates were not released: %v", err)
+		}
+	})
+
+	t.Run("dispatch assignment rejects active trips and active orders", func(t *testing.T) {
+		e := setup(t, newStore)
+		unit := model.FleetUnit{ID: "unit-blocked", TractorPlate: "T-9201", TrailerPlate: "R-9201", Model: "Volvo FH"}
+		ok(t, e.st.Commit(ctx, e.company, store.Writes{FleetUnits: []store.FleetUnitMutation{{Item: unit}}}))
+		input := api.DispatchAssignmentInput{
+			DriverId: "driver-user", FleetUnitId: unit.ID,
+			Origin:      api.Destination{Name: "Base", Address: "Road 1", Point: api.GeoPoint{Lat: -22, Lng: -47}},
+			Destination: api.Destination{Name: "Plant", Address: "Road 2", Point: api.GeoPoint{Lat: -23, Lng: -46}},
+			Product:     "Oxygen",
+		}
+		trip, err := e.st.GetTrip(ctx, e.company, "driver-user")
+		ok(t, err)
+		active := trip.Item
+		active.Status = api.TripStatusOnRoute
+		ok(t, e.st.Commit(ctx, e.company, store.Writes{Trips: []store.Put[model.Trip]{{Item: active, Version: trip.Version}}}))
+		if _, err := e.svc.CreateAdminDispatchAssignment(ctx, e.admin, input); !errors.Is(err, service.ErrBlocked) {
+			t.Fatalf("active trip was reassigned: %v", err)
+		}
+		trip, err = e.st.GetTrip(ctx, e.company, "driver-user")
+		ok(t, err)
+		idle := trip.Item
+		idle.Status = api.TripStatusIdle
+		ok(t, e.st.Commit(ctx, e.company, store.Writes{Trips: []store.Put[model.Trip]{{Item: idle, Version: trip.Version}}}))
+		order := api.ServiceOrder{
+			Id: "OS-9901", DriverId: "driver-user", Unit: api.ServiceUnitTractor,
+			Problem: api.ProblemTypeMechanical, ReportedAt: e.now, ReportedBy: "Driver", Status: api.ServiceOrderStatusPending,
+		}
+		ok(t, e.st.Commit(ctx, e.company, store.Writes{Orders: []store.Put[api.ServiceOrder]{{Item: order}}}))
+		if _, err := e.svc.CreateAdminDispatchAssignment(ctx, e.admin, input); !errors.Is(err, service.ErrBlocked) {
+			t.Fatalf("driver with active service order was assigned: %v", err)
+		}
+		if _, err := e.st.GetFleetUnit(ctx, e.company, unit.ID); err != nil {
+			t.Fatalf("blocked assignment changed its unit: %v", err)
+		}
+	})
+
+	t.Run("registered units already used by legacy dispatches cannot be double-assigned", func(t *testing.T) {
+		e := setup(t, newStore)
+		unit := model.FleetUnit{ID: "unit-legacy", TractorPlate: "T-driver-user", TrailerPlate: "R-driver-user", Model: "Volvo FH"}
+		ok(t, e.st.Commit(ctx, e.company, store.Writes{FleetUnits: []store.FleetUnitMutation{{Item: unit}}}))
+		input := api.DispatchAssignmentInput{
+			DriverId: "drv-02", FleetUnitId: unit.ID,
+			Origin:      api.Destination{Name: "Base", Address: "Road 1", Point: api.GeoPoint{Lat: -22, Lng: -47}},
+			Destination: api.Destination{Name: "Plant", Address: "Road 2", Point: api.GeoPoint{Lat: -23, Lng: -46}},
+			Product:     "Oxygen",
+		}
+		if _, err := e.svc.CreateAdminDispatchAssignment(ctx, e.admin, input); !errors.Is(err, service.ErrBlocked) {
+			t.Fatalf("legacy driver's unit was double-assigned: %v", err)
+		}
+		input.DriverId = "driver-user"
+		if _, err := e.svc.CreateAdminDispatchAssignment(ctx, e.admin, input); err != nil {
+			t.Fatalf("the current driver could not adopt the legacy unit: %v", err)
+		}
+		unitView, err := e.svc.ListAdminFleetUnits(ctx, e.admin)
+		ok(t, err)
+		if len(unitView.Units) != 1 || unitView.Units[0].AssignedDriverId == nil || *unitView.Units[0].AssignedDriverId != "driver-user" {
+			t.Fatalf("legacy unit ownership was not returned: %+v", unitView.Units)
 		}
 	})
 

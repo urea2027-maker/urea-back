@@ -208,6 +208,48 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /admin/dispatch-assignments:
+    get:
+      tags: [Fleet]
+      operationId: getAdminDispatchAssignments
+      summary: Get dispatch assignment options and current trips for the administrator's company
+      x-roles: [admin]
+      responses:
+        default: { $ref: '#/components/responses/ServerError' }
+        '200':
+          description: Drivers, registered units, and their current dispatches
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DispatchAssignmentOverview'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Fleet]
+      operationId: createAdminDispatchAssignment
+      summary: Assign a registered unit and issue a dispatch to a driver
+      description: The server generates the dispatch number, timestamp, and signature code.
+      x-roles: [admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DispatchAssignmentInput'
+      responses:
+        default: { $ref: '#/components/responses/ServerError' }
+        '201':
+          description: Issued dispatch and assigned trip
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DispatchAssignment'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Blocked' }
+        '422': { $ref: '#/components/responses/Invalid' }
+
   /auth/login:
     post:
       tags: [Auth]
@@ -303,7 +345,8 @@ paths:
       tags: [Fleet]
       operationId: assignDestination
       summary: Schedule or change the destination of a driver
-      description: Never creates a Service Order. Rejected with 409 while the driver has an active order.
+      description: Deprecated compatibility route for legacy trips. New dispatches must use POST /admin/dispatch-assignments to keep unit, sheet and map synchronized.
+      deprecated: true
       x-roles: [admin]
       parameters:
         - $ref: '#/components/parameters/DriverId'
@@ -918,6 +961,11 @@ components:
           type: boolean
         position:
           $ref: '#/components/schemas/GeoPoint'
+        tripStatus:
+          allOf:
+            - $ref: '#/components/schemas/TripStatus'
+          nullable: true
+          description: Current dispatch status; absent for legacy drivers without a stored trip.
 
     WhatsAppContact:
       type: object
@@ -1153,6 +1201,10 @@ components:
           type: string
           minLength: 1
           maxLength: 100
+        assignedDriverId:
+          type: string
+          nullable: true
+          description: Read-only driver reservation maintained by trip assignment and completion.
 
     FleetUnitList:
       type: object
@@ -1181,6 +1233,88 @@ components:
           type: string
           minLength: 1
           maxLength: 100
+
+    DispatchAssignmentInput:
+      type: object
+      required: [driverId, fleetUnitId, origin, destination, product]
+      properties:
+        driverId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          pattern: '^[A-Za-z0-9._-]+$'
+        fleetUnitId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          pattern: '^[A-Za-z0-9._-]+$'
+        origin:
+          $ref: '#/components/schemas/Destination'
+        destination:
+          $ref: '#/components/schemas/Destination'
+        product:
+          type: string
+          minLength: 1
+          maxLength: 120
+
+    AssignmentDriver:
+      type: object
+      required: [id, name, email, available]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        email:
+          type: string
+          format: email
+        available:
+          type: boolean
+        unavailableReason:
+          type: string
+          nullable: true
+          enum: [trip_active, service_order_active, dispatch_assigned]
+
+    DispatchAssignment:
+      type: object
+      required: [driverId, driverName, fleetUnit, dispatch, origin, destination, route, status]
+      properties:
+        driverId:
+          type: string
+        driverName:
+          type: string
+        fleetUnit:
+          $ref: '#/components/schemas/FleetUnit'
+        dispatch:
+          $ref: '#/components/schemas/DispatchSheet'
+        origin:
+          $ref: '#/components/schemas/Destination'
+        destination:
+          $ref: '#/components/schemas/Destination'
+        route:
+          type: array
+          minItems: 2
+          items:
+            $ref: '#/components/schemas/GeoPoint'
+        status:
+          $ref: '#/components/schemas/TripStatus'
+
+    DispatchAssignmentOverview:
+      type: object
+      required: [drivers, fleetUnits, assignments]
+      properties:
+        drivers:
+          type: array
+          items:
+            $ref: '#/components/schemas/AssignmentDriver'
+        fleetUnits:
+          type: array
+          items:
+            $ref: '#/components/schemas/FleetUnit'
+        assignments:
+          type: array
+          items:
+            $ref: '#/components/schemas/DispatchAssignment'
 
     Upload:
       type: object

@@ -166,10 +166,11 @@ func (s *Service) photoRef(companyID string, ref *string) (*string, error) {
 	return ref, nil
 }
 
-func driverView(d model.Driver, pos *model.Position) api.Driver {
+func driverView(d model.Driver, pos *model.Position, tripStatus *api.TripStatus) api.Driver {
 	v := api.Driver{
 		Id: d.ID, Name: d.Name, Phone: d.Phone, TractorPlate: d.TractorPlate, TrailerPlate: d.TrailerPlate,
 		Destination: d.Destination, Preoperational: d.Preoperational, StoppedTemporarily: d.StoppedTemporarily,
+		TripStatus: tripStatus,
 	}
 	if pos != nil {
 		v.Position = pos.Point
